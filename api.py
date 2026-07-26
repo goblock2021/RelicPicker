@@ -905,15 +905,16 @@ class RelicPickerAPI:
         state["message"] = "，".join(parts)
         return state
 
-    def export_box(self, indices: list[int] = None) -> dict:
+    def export_box(self, item_ids: list[int] = None) -> dict:
         """Export in v4 share-format: # comments + RELIC_ID:aeIds:caeIds.
-        If indices is given, export only those box items; otherwise export all.
+        If item_ids is given, export only those box items; otherwise export all.
         Folder items are exported as flat entries."""
         flat_items: list[BoxItem] = []
-        if indices:
-            for i in indices:
-                if 0 <= i < len(self.box):
-                    b = self.box[i]
+        if item_ids:
+            id_set = set(item_ids)
+            # Collect folder items whose folder ID is selected
+            for b in self.box:
+                if hasattr(b, 'id') and b.id in id_set:
                     if isinstance(b, BoxFolder):
                         flat_items.extend(b.items)
                     else:
