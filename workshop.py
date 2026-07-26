@@ -24,13 +24,14 @@ GITHUB_API = "https://api.github.com"
 OAUTH_CLIENT_ID = "Ov23lidemWuGVcopxhSS"
 SUBMISSIONS_DIR = "submissions"
 CACHE_TTL = 300  # seconds
+WORKSHOP_INDEX = "workshop.json"
 
 # Issue markers — Actions validator uses these to identify workshop Issues
 MARKER_SHARE = "[RELICPICKER_SHARE]"
 MARKER_DELETE = "[RELICPICKER_DELETE]"
 
 # ── Cache ──────────────────────────────────────────────────────────
-_cache: dict = {"data": [], "fetched_at": 0.0}
+_cache: dict = {"data": [], "fetched_at": 0.0, "min_app_version": "0.0.0"}
 
 
 # ── Errors ─────────────────────────────────────────────────────────
@@ -339,8 +340,93 @@ def _list_workshop_files(token: Optional[str] = None) -> list[dict]:
     return []
 
 
+def _parse_compact_relics(text: str) -> list[dict]:
+    """Parse clipboard-format relic text into list of relic dicts.
+
+    Format: RELIC_ID:EFFECT_ID1,EFFECT_ID2,...[:CURSE_ID1,CURSE_ID2,...]
+    One relic per line. Curse IDs map positionally to effect IDs.
+    The returned dicts have blank name/shop/color fields (resolved later).
+    """
+    relics = []
+    for line in text.splitlines():
+        line = line.strip()
+        if not line or line.startswith("#"):
+            continue
+        parts = line.split(":")
+        if len(parts) < 2:
+            continue
+        try:
+            relic_id = int(parts[0].strip())
+            eff_ids = [int(x.strip()) for x in parts[1].split(",") if x.strip()]
+            curse_ids = []
+            if len(parts) >= 3:
+                curse_ids = [int(x.strip()) for x in parts[2].split(",") if x.strip()]
+        except ValueError:
+            continue
+
+        effects = [{"eff_id": eid, "curse_id": None} for eid in eff_ids]
+        for ci, cid in enumerate(curse_ids):
+            if ci < len(effects):
+                effects[ci]["curse_id"] = cid
+
+        relics.append({
+            "relic_id": relic_id,
+            "effects": effects,
+            "shop": "",
+            "color": -1,
+            "effect_names": [],
+            "curse_names": [],
+            "relic_name": "",
+        })
+    return relics
+
+
+def fetch_workshop_index(token: Optional[str] = None) -> dict | None:
+    """Fetch the compact workshop.json index (1 HTTP request).
+
+    Returns dict with {submissions, min_app_version, generated_at, total}
+    or None if the index is not available.
+    """
+    try:
+        file_info = _get_file_info(WORKSHOP_INDEX, ref="main", token=token)
+        content_str = base64.b64decode(file_info.get("content", "")).decode("utf-8")
+        data = json.loads(content_str)
+
+        submissions = []
+        for entry in data.get("submissions", []):
+            relics = _parse_compact_relics(entry.get("r", ""))
+            submissions.append({
+                "id": entry.get("id", ""),
+                "author": entry.get("a", ""),
+                "created_at": entry.get("c", ""),
+                "version": 1,
+                "issue_number": 0,
+                "title": entry.get("t", ""),
+                "description": entry.get("d", ""),
+                "relic_count": len(relics),
+                "relics": relics,
+                "_download_url": "",
+            })
+
+        submissions.sort(key=lambda s: s.get("created_at", ""), reverse=True)
+
+        return {
+            "submissions": submissions,
+            "min_app_version": data.get("min_app_version", "0.0.0"),
+            "generated_at": data.get("generated_at", ""),
+            "total": data.get("total", len(submissions)),
+        }
+    except Exception as e:
+        log.debug("Workshop index not available: %s", e)
+        return None
+
+
 def fetch_all_submissions(token: Optional[str] = None) -> list[dict]:
     """Fetch all workshop submissions with caching.
+
+    Tries the compact workshop.json index first (1 HTTP request).
+    Falls back to enumerating individual files in submissions/ if the
+    index is unavailable.
 
     Anonymous browsing (no token) works for public repos.
     Cache TTL: 300 seconds (5 minutes).
@@ -353,7 +439,18 @@ def fetch_all_submissions(token: Optional[str] = None) -> list[dict]:
                   len(_cache["data"]), now - _cache["fetched_at"])
         return _cache["data"]
 
-    log.info("Fetching workshop submissions...")
+    # --- Try compact index first ---
+    index = fetch_workshop_index(token=token)
+    if index is not None:
+        log.info("Workshop index loaded: %d submissions (v%s)",
+                 len(index["submissions"]), index["min_app_version"])
+        _cache["data"] = index["submissions"]
+        _cache["fetched_at"] = now
+        _cache["min_app_version"] = index["min_app_version"]
+        return _cache["data"]
+
+    # --- Fallback: enumerate individual files ---
+    log.info("Workshop index unavailable, fetching individual submissions...")
     files = _list_workshop_files(token=token)
 
     submissions = []
@@ -418,6 +515,11 @@ def fetch_all_submissions(token: Optional[str] = None) -> list[dict]:
 
     log.info("Fetched %d submissions (%d errors)", len(submissions), fetch_errors)
     return submissions
+
+
+def get_workshop_min_version() -> str:
+    """Return min_app_version from the last successful index fetch, or '0.0.0'."""
+    return _cache.get("min_app_version", "0.0.0")
 
 
 def invalidate_cache():

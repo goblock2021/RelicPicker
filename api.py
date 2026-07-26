@@ -39,7 +39,9 @@ from workshop import (
     fetch_all_submissions, share_submission, delete_submission,
     validate_token, invalidate_cache,
     start_device_flow, poll_device_token,
+    get_workshop_min_version,
 )
+from version import __version__
 
 SHOP_NAMES_CN = {"normal-old":"旧版普通","normal-new":"新版普通",
                  "deep-old":"旧版深夜","deep-new":"新版深夜"}
@@ -1092,7 +1094,18 @@ class RelicPickerAPI:
     def workshop_list(self) -> dict:
         try:
             subs = fetch_all_submissions()
-            return {"submissions": subs}
+            # Resolve names/shop/color for compact-index relics
+            for sub in subs:
+                for r in sub.get("relics", []):
+                    self._resolve_relic_dict(r)
+            result = {"submissions": subs}
+            # Version compatibility check
+            min_ver = get_workshop_min_version()
+            if min_ver and min_ver != "0.0.0":
+                result["min_app_version"] = min_ver
+                result["app_version"] = __version__
+                result["version_ok"] = self._version_gte(__version__, min_ver)
+            return result
         except WorkshopRateLimitError as e:
             log.warning("Workshop rate limited: %s", e)
             return {"error": "GitHub API 请求过于频繁，请稍后再试"}
@@ -1103,6 +1116,55 @@ class RelicPickerAPI:
     def workshop_refresh(self) -> dict:
         invalidate_cache()
         return self.workshop_list()
+
+    @staticmethod
+    def _version_gte(app_ver: str, min_ver: str) -> bool:
+        """Compare two semver strings. Returns True if app_ver >= min_ver."""
+        def parse(v: str) -> tuple:
+            parts = v.strip().split(".")
+            return tuple(int(p) for p in parts if p.isdigit())
+        try:
+            return parse(app_ver) >= parse(min_ver)
+        except Exception:
+            return True  # if parsing fails, don't block
+
+    def _resolve_relic_dict(self, r: dict) -> None:
+        """Fill in effect_names, curse_names, relic_name, shop, color for a relic dict.
+        Only fills fields that are empty/missing (idempotent for full-data relics).
+        """
+        if not self._loader:
+            return
+        # Resolve effect/curse names
+        if not r.get("effect_names"):
+            effect_names = []
+            for e in r.get("effects", []):
+                eff = self._loader.get_effect(e["eff_id"])
+                effect_names.append(eff.name if eff else f"?{e['eff_id']}")
+            r["effect_names"] = effect_names
+        if not r.get("curse_names"):
+            curse_names = []
+            for e in r.get("effects", []):
+                if e.get("curse_id"):
+                    c = self._loader.get_curse(e["curse_id"])
+                    curse_names.append(c.name if c else f"?{e['curse_id']}")
+            r["curse_names"] = curse_names
+        # Resolve relic name
+        if not r.get("relic_name") and r.get("relic_id"):
+            relic = self._loader.get_relic(r["relic_id"])
+            r["relic_name"] = relic.name if relic else (
+                self._loader.lookup_relic_name(r["relic_id"]) or "")
+        # Resolve color
+        if r.get("color", -1) < 0 and r.get("relic_id"):
+            relic = self._loader.get_relic(r["relic_id"])
+            if relic is not None:
+                r["color"] = relic.color
+            else:
+                r["color"] = 0
+        # Resolve shop (pick first available)
+        if not r.get("shop") and r.get("relic_id"):
+            shops = self._loader.shops_for_relic(r["relic_id"])
+            if shops:
+                r["shop"] = shops[0]
 
     def _build_relic_data(self, item) -> dict:
         effect_names, curse_names = [], []

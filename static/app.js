@@ -107,6 +107,7 @@ const State = {
   boxError: '',
   workshopItems: [],
   workshopUsername: null,
+  workshopVersionMsg: null,
 
   async refresh() {
     const s = await API.getState();
@@ -463,7 +464,11 @@ const Render = {
   workshop() {
     const list = document.getElementById('workshop-list');
     document.getElementById('workshop-count').textContent = String(State.workshopItems.length);
-    if (!State.workshopItems.length) { list.innerHTML = '<div class="box-empty">创意工坊暂无内容</div>'; return; }
+    let html = '';
+    if (State.workshopVersionMsg) {
+      html += `<div class="ws-version-warn">${State.workshopVersionMsg}</div>`;
+    }
+    if (!State.workshopItems.length) { list.innerHTML = html + '<div class="box-empty">创意工坊暂无内容</div>'; return; }
     const q = (document.getElementById('workshop-search')?.value || '').toLowerCase();
     let items = State.workshopItems;
     if (q) {
@@ -473,8 +478,7 @@ const Render = {
         return t.toLowerCase().includes(q);
       });
     }
-    if (!items.length) { list.innerHTML = '<div class="box-empty">没有匹配的工坊条目</div>'; return; }
-    let html = '';
+    if (!items.length) { list.innerHTML = html + '<div class="box-empty">没有匹配的工坊条目</div>'; return; }
     for (const s of items) {
       const isOwn = State.workshopUsername && s.author && s.author.toLowerCase() === State.workshopUsername.toLowerCase();
       const count = s.relic_count || (s.relics||[]).length || 0;
@@ -1443,6 +1447,11 @@ const Workshop = {
       const result = force ? await API.call('workshop_refresh') : await API.workshopList();
       if (result.submissions) {
         State.workshopItems = result.submissions;
+        if (result.version_ok === false) {
+          State.workshopVersionMsg = '您的 RelicPicker 版本 (' + (result.app_version||'?') + ') 过旧，创意工坊需要 v' + (result.min_app_version||'?') + ' 或更高版本，部分功能可能不可用';
+        } else {
+          State.workshopVersionMsg = null;
+        }
         Render.workshop();
       } else if (result.error) {
         Render.workshopError(result.error);
