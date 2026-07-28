@@ -100,6 +100,91 @@ class RelicPickerAPI:
             self._curse_by_id[c.id] = c
             self._loaded_pools.add(c.pool_id)
 
+    # ── Curse normalization ───────────────────────────────────────────
+
+    def _effect_needs_curse(self, eff_id: int) -> bool:
+        """Return True if this effect has any CURSED_STRONG variant (needs a curse)."""
+        if not self._loader:
+            return False
+        for e in self._loader.effects:
+            if e.id == eff_id and e.variant == EffectVariant.CURSED_STRONG:
+                return True
+        return False
+
+    def _normalize_curse_assignments(self, effects: list[dict],
+                                     relic_id: int = 0) -> tuple[list[dict], bool]:
+        """Fix curse assignments: only CURSED_STRONG effects should have curses.
+
+        Curses are assigned in the order they appear in the flattened list,
+        paired with CURSED_STRONG slots in order. This corrects the positional
+        misalignment that occurs when the import format loses the curse→effect mapping.
+
+        Returns (fixed_effects, was_modified).
+        """
+        if not self._loader or not effects:
+            return effects, False
+
+        # Collect non-null curse IDs in their original order
+        curse_ids = [e.get("curse_id") for e in effects if e.get("curse_id")]
+        if not curse_ids:
+            # No curses at all — nothing to fix
+            return effects, False
+
+        # Find which indices hold CURSED_STRONG effects
+        cursed_strong_indices = [
+            i for i, e in enumerate(effects)
+            if self._effect_needs_curse(e["eff_id"])
+        ]
+
+        # If no CURSED_STRONG effects found, strip all curses (they're all wrong)
+        if not cursed_strong_indices:
+            modified = any(e.get("curse_id") for e in effects)
+            if modified:
+                for e in effects:
+                    e["curse_id"] = None
+            return effects, modified
+
+        # Check if current assignment is already correct
+        current_cursed = [i for i, e in enumerate(effects) if e.get("curse_id")]
+        if current_cursed == cursed_strong_indices and len(curse_ids) == len(cursed_strong_indices):
+            current_ids = [effects[i]["curse_id"] for i in current_cursed]
+            if current_ids == curse_ids:
+                return effects, False  # Already correct
+
+        # Rebuild: strip all curses, then reassign to CURSED_STRONG slots
+        for e in effects:
+            e["curse_id"] = None
+
+        for ci, cid in enumerate(curse_ids):
+            if ci < len(cursed_strong_indices):
+                effects[cursed_strong_indices[ci]]["curse_id"] = cid
+
+        return effects, True
+
+    def _sanitize_box(self):
+        """Scan all box items and fix corrupted curse assignments.
+
+        Called after the loader becomes available.  Any item whose curses
+        were assigned to the wrong effects (e.g. via the old positional
+        import logic) is corrected in-place and persisted.
+        """
+        if not self._loader:
+            return
+
+        fixed_count = 0
+        for b in self.box:
+            fixed_effects, was_modified = self._normalize_curse_assignments(
+                b.effects, b.relic_id
+            )
+            if was_modified:
+                b.effects = fixed_effects
+                fixed_count += 1
+
+        if fixed_count > 0:
+            log.warning("已自动修复 %d 个遗物盒条目的诅咒分配", fixed_count)
+            self._save_box()
+            self._box_cache = None
+
     # ── Connection ───────────────────────────────────────────────────
 
     def connect(self) -> dict:
@@ -114,6 +199,7 @@ class RelicPickerAPI:
                 self._loader.effects,
                 self._loader.curses,
             )
+            self._sanitize_box()
             msg = f"已连接 — {len(self._loader.relics)} 遗物, {len(self._loader.effects)} 效果, {len(self._loader.curses)} 诅咒"
             log.info(msg)
             return {
@@ -151,6 +237,7 @@ class RelicPickerAPI:
                 self._loader.effects,
                 self._loader.curses,
             )
+            self._sanitize_box()
             return {
                 "success": True,
                 "message": f"已连接 — {len(self._loader.relics)} 遗物, {len(self._loader.effects)} 效果, {len(self._loader.curses)} 诅咒",
@@ -798,9 +885,16 @@ class RelicPickerAPI:
 
     def import_box(self, text: str, folder_index: int | None = None) -> dict:
         """Import from v4 share-format: RELIC_ID:ae1,ae2:cae1,cae2.
-        If folder_index is given, imports into that folder."""
-        count = 0
-        skipped = 0
+
+        Validates that curse count matches CURSED_STRONG effect count before
+        importing.  Lines with mismatched curses are rejected as errors.
+
+        Returns state dict with message showing imported / skipped / errors counts.
+        """
+        count = 0    # successfully imported
+        skipped = 0  # duplicates
+        errors = 0   # bad data (curse mismatch etc.)
+
         for line in text.splitlines():
             line = line.strip()
             if not line or line.startswith("#"):
@@ -815,6 +909,8 @@ class RelicPickerAPI:
                 if len(parts) >= 3:
                     curse_ids = [int(x.strip()) for x in parts[2].split(",") if x.strip()]
             except ValueError:
+                errors += 1
+                log.warning("导入跳过: 无法解析行 %r", line[:80])
                 continue
 
             effects = [{"eff_id": eid, "curse_id": None} for eid in eff_ids]
@@ -822,16 +918,31 @@ class RelicPickerAPI:
                 if ci < len(effects):
                     effects[ci]["curse_id"] = cid
 
-            # Detect shop: if relic_id is given, use its actual shop; otherwise auto-match
+            # ── Curse validation & normalization ──
+            if self._loader and curse_ids:
+                cursed_count = sum(
+                    1 for e in effects if self._effect_needs_curse(e["eff_id"])
+                )
+                if len(curse_ids) != cursed_count:
+                    log.warning(
+                        "导入跳过: 遗物 %d 诅咒数量(%d)与CURSED_STRONG词条数(%d)不匹配",
+                        imported_relic_id, len(curse_ids), cursed_count,
+                    )
+                    errors += 1
+                    continue
+
+                effects, _ = self._normalize_curse_assignments(
+                    effects, imported_relic_id
+                )
+
+            # ── Shop / color detection ──
             detected_shop = self.shop  # fallback
             detected_color = self.color  # fallback
             detected_relic_id = imported_relic_id
             if self._matcher and self._loader:
                 if imported_relic_id:
-                    # Use the relic's actual shop
                     actual_shops = self._loader.shops_for_relic(imported_relic_id)
                     if actual_shops:
-                        # Find which of the relic's shops can hold these effects
                         for sk in actual_shops:
                             matches = self._matcher.match(
                                 effects,
@@ -843,12 +954,10 @@ class RelicPickerAPI:
                                 detected_color = matches[0].relic.color
                                 break
                         else:
-                            # Relic's shops found but none match effects
                             detected_shop = "unknown"
                     else:
                         detected_shop = "unknown"
                 else:
-                    # No relic_id — auto-detect from effects
                     detected_shop = self._resolve_shop_for_effects(effects, self.color)
                     if detected_shop != "unknown":
                         matches = self._matcher.match(
@@ -861,7 +970,7 @@ class RelicPickerAPI:
                             if not detected_relic_id:
                                 detected_relic_id = matches[0].relic.id
 
-            # If relic_id was specified, try to get its actual color
+            # Resolve relic color from its own data
             if imported_relic_id and self._loader:
                 r = self._loader.get_relic(imported_relic_id)
                 if r is not None:
@@ -871,6 +980,7 @@ class RelicPickerAPI:
                     if r is not None:
                         detected_color = r.color
 
+            # ── Duplicate check ──
             dup = any(
                 b.effects == effects and b.shop == detected_shop
                 and b.color == detected_color and b.relic_id == detected_relic_id
@@ -880,6 +990,7 @@ class RelicPickerAPI:
                 skipped += 1
                 continue
 
+            # ── Insert ──
             item_id = self._next_id
             self._next_id += 1
             new_item = BoxItem(
@@ -897,11 +1008,13 @@ class RelicPickerAPI:
             count += 1
 
         self._save_box()
-        self._box_cache = None  # invalidate — full rebuild on next get_box
+        self._box_cache = None
         state = self.get_state()
         parts = [f"已导入 {count} 个"]
         if skipped:
             parts.append(f"跳过 {skipped} 个重复")
+        if errors:
+            parts.append(f"错误 {errors} 个")
         state["message"] = "，".join(parts)
         return state
 
