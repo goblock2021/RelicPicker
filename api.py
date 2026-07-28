@@ -763,7 +763,7 @@ class RelicPickerAPI:
         self._next_id += 1
         item = BoxItem(
             id=item_id,
-            effects=self.effects.copy(),
+            effects=[{**e} for e in self.effects],
             shop=resolved_shop,
             color=self.color,
             added_at=datetime.now().strftime("%Y/%m/%d"),
