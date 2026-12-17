@@ -8,6 +8,14 @@ echo.
 :: if exist dist rmdir /s /q dist
 :: if exist build rmdir /s /q build
 
+:: Build Vue frontend
+pushd frontend
+call npm ci
+if %ERRORLEVEL% NEQ 0 goto :frontend_failed
+call npm run build
+if %ERRORLEVEL% NEQ 0 goto :frontend_failed
+popd
+
 :: Build
 pyinstaller --noconfirm --onefile --windowed ^
   --name "RelicPicker" ^
@@ -33,6 +41,17 @@ if %ERRORLEVEL% NEQ 0 (
   pause
   exit /b 1
 )
+
+goto :build_done
+
+:frontend_failed
+popd
+echo.
+echo === Frontend build FAILED ===
+pause
+exit /b 1
+
+:build_done
 
 echo.
 echo === Build OK ===

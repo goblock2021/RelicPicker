@@ -39,8 +39,6 @@ def _alloc_console():
 
 import json
 import logging
-import base64
-import re
 
 # Configure logging
 logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(message)s")
@@ -51,61 +49,17 @@ BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 if BASE_DIR not in sys.path:
     sys.path.insert(0, BASE_DIR)
 
-STATIC_DIR = os.path.join(BASE_DIR, "static")
+STATIC_DIR = os.path.join(BASE_DIR, "static", "dist")
 
 
-def _read_static(filename: str) -> str:
-    """Read a file from the static directory."""
-    path = os.path.join(STATIC_DIR, filename)
+def _frontend_path() -> str:
+    """Return the Vite-built frontend entry point."""
+    path = os.path.join(STATIC_DIR, "index.html")
     if not os.path.exists(path):
-        return ""
-    with open(path, encoding="utf-8") as f:
-        return f.read()
-
-
-def get_html() -> str:
-    """Read index.html and inline CSS + JS for pywebview."""
-    html = _read_static("index.html")
-    if not html:
-        return "<h1>Error: index.html not found</h1>"
-
-    css = _read_static("app.css")
-    js = _read_static("app.js")
-
-    if css:
-        html = html.replace(
-            '<link rel="stylesheet" href="app.css">',
-            f"<style>\n{css}\n</style>"
+        raise FileNotFoundError(
+            "前端尚未构建。请运行: cd frontend && npm ci && npm run build"
         )
-
-    if js:
-        html = html.replace(
-            '<script src="app.js"></script>',
-            f"<script>\n{js}\n</script>"
-        )
-
-    # Inline images (src="screenshots/..." -> base64 data URIs)
-    html = _inline_images(html)
-
-    return html
-
-
-def _inline_images(html: str) -> str:
-    """Replace <img src="screenshots/..."> with base64 data URIs."""
-    def _replace(m: re.Match) -> str:
-        rel_path = m.group(1)
-        abs_path = os.path.join(STATIC_DIR, rel_path)
-        if os.path.exists(abs_path):
-            ext = os.path.splitext(rel_path)[1].lower()
-            mime = "image/png" if ext == ".png" else "image/jpeg" if ext in (".jpg", ".jpeg") else "image/gif" if ext == ".gif" else "image/webp"
-            with open(abs_path, "rb") as f:
-                b64 = base64.b64encode(f.read()).decode("ascii")
-            return f'<img src="data:{mime};base64,{b64}"'
-        return m.group(0)
-
-    # Match <img ... src="screenshots/..." ...>
-    html = re.sub(r'<img\s+[^>]*src="(screenshots/[^"]+)"', _replace, html)
-    return html
+    return path
 
 
 def create_api():
@@ -114,27 +68,81 @@ def create_api():
     return RelicPickerAPI()
 
 
+def _create_http_server(api, port: int = 0):
+    """Create a loopback-only static/API server for either frontend mode."""
+    from http.server import ThreadingHTTPServer, SimpleHTTPRequestHandler
+
+    class APIHandler(SimpleHTTPRequestHandler):
+        _api = api
+
+        def __init__(self, *args, **kwargs):
+            super().__init__(*args, directory=STATIC_DIR, **kwargs)
+
+        def do_POST(self):
+            if self.path != "/api/call":
+                self._send_json({"ok": False, "error": "Not found"}, 404)
+                return
+            try:
+                content_length = int(self.headers.get("Content-Length", 0))
+                data = json.loads(self.rfile.read(content_length))
+                method = data.get("method")
+                args = data.get("args", [])
+                kwargs = data.get("kwargs", {})
+                log.info("API call: %s(%s)", method, args)
+                func = getattr(self._api, method)
+                result = func(*args, **kwargs)
+                self._send_json({"ok": True, "data": result})
+            except Exception as e:
+                log.error("API error: %s", e)
+                self._send_json({"ok": False, "error": str(e)})
+
+        def _send_json(self, data, status=200):
+            self.send_response(status)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Cache-Control", "no-cache")
+            self.end_headers()
+            self.wfile.write(json.dumps(data, ensure_ascii=False).encode("utf-8"))
+
+    return ThreadingHTTPServer(("127.0.0.1", port), APIHandler)
+
+
 def try_pywebview(debug=False):
-    """Attempt to start with pywebview."""
+    """Attempt to start with pywebview and a loopback static server."""
+    import threading
+
+    server = None
+    server_thread = None
     try:
         import webview
 
+        _frontend_path()
         api = create_api()
-        html = get_html()
+        # Chromium blocks external ES modules under file://. Serving the same
+        # Vite build over loopback keeps code splitting and pywebview working.
+        server = _create_http_server(api)
+        server_thread = threading.Thread(target=server.serve_forever, daemon=True)
+        server_thread.start()
+        frontend_url = f"http://127.0.0.1:{server.server_port}/"
 
         from version import __version__
-        window = webview.create_window(
+        # WebView2 hardware acceleration can intermittently lose its GPU
+        # composition surface on some Windows drivers, leaving the webview
+        # completely black while the native window stays responsive.
+        os.environ.setdefault(
+            "WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS",
+            "--disable-gpu --disable-gpu-compositing",
+        )
+        webview.create_window(
             title=f"RelicPicker v{__version__}",
-            html=html,
+            url=frontend_url,
             js_api=api,
             width=900,
             height=700,
             min_size=(680, 500),
             resizable=True,
+            background_color="#111318",
         )
-
         webview.start(debug=debug)
-
     except ImportError:
         log.error("pywebview 未安装。请运行: pip install pywebview")
         return False
@@ -144,67 +152,35 @@ def try_pywebview(debug=False):
         else:
             log.error("pywebview 启动失败: %s", e)
         return False
-
+    finally:
+        if server is not None:
+            server.shutdown()
+            server.server_close()
+        if server_thread is not None:
+            server_thread.join(timeout=2)
     return True
 
 
 def try_browser_fallback():
     """Fallback: start a local HTTP server and open browser."""
     import webbrowser
-    from http.server import ThreadingHTTPServer, SimpleHTTPRequestHandler
 
     log.warning("pywebview 不可用，使用浏览器模式。")
-
-    # Allocate a console window so the user can see logs and Ctrl+C
+    _frontend_path()
     _alloc_console()
-
-    # Create API — frontend will handle connection via reconnect()
     api = create_api()
-
-    class APIHandler(SimpleHTTPRequestHandler):
-        _api: "RelicPickerAPI" = api
-
-        def __init__(self, *args, **kwargs):
-            super().__init__(*args, directory=STATIC_DIR, **kwargs)
-
-        def do_POST(self):
-            if self.path == "/api/call":
-                content_length = int(self.headers.get("Content-Length", 0))
-                body = self.rfile.read(content_length)
-                data = json.loads(body)
-                method = data.get("method")
-                args = data.get("args", [])
-                kwargs = data.get("kwargs", {})
-
-                log.info("API call: %s(%s)", method, args)
-                try:
-                    func = getattr(self._api, method)
-                    result = func(*args, **kwargs)
-                    self._send_json({"ok": True, "data": result})
-                except Exception as e:
-                    log.error("API error %s: %s", method, e)
-                    self._send_json({"ok": False, "error": str(e)})
-            else:
-                self._send_json({"ok": False, "error": "Not found"}, 404)
-
-        def _send_json(self, data, status=200):
-            self.send_response(status)
-            self.send_header("Content-Type", "application/json")
-            self.send_header("Cache-Control", "no-cache")
-            self.end_headers()
-            self.wfile.write(json.dumps(data, ensure_ascii=False).encode("utf-8"))
-
-    port = 8080
-    server = ThreadingHTTPServer(("127.0.0.1", port), APIHandler)
-    log.info("浏览器模式启动: http://127.0.0.1:%d", port)
-    webbrowser.open(f"http://127.0.0.1:{port}")
+    server = _create_http_server(api, port=8080)
+    log.info("浏览器模式启动: http://127.0.0.1:%d", server.server_port)
+    webbrowser.open(f"http://127.0.0.1:{server.server_port}")
     log.info("按 Ctrl+C 退出。")
 
     try:
         server.serve_forever()
     except KeyboardInterrupt:
-        server.shutdown()
         log.info("已退出。")
+    finally:
+        server.shutdown()
+        server.server_close()
 
 
 def _settings_path() -> str:

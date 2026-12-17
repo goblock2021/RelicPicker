@@ -10,3 +10,10 @@ relic_box.json
 *.egg-info/
 .env
 .claude
+node_modules/
+frontend/dist/
+frontend/test-results/
+frontend/playwright-report/
+static/dist/
+*.tsbuildinfo
+artifacts/

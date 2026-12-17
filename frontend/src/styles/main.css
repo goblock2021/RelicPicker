@@ -1,0 +1,142 @@
+:root {
+  --bg: #111318;
+  --card: #191c23;
+  --card-hover: #20242d;
+  --border: #2b2f39;
+  --text: #e5e1d9;
+  --muted: #969189;
+  --faint: #65616a;
+  --gold: #c9aa63;
+  --gold-bg: #2a2418;
+  --gold-border: #514428;
+  --red: #dc6958;
+  --red-bg: #2a1818;
+  --green: #65c486;
+  --green-bg: #182a20;
+  --blue: #76a5dc;
+  --blue-bg: #182331;
+  --orange: #d6a15d;
+  --orange-bg: #332513;
+  --dot-0: #e56b4b;
+  --dot-1: #62a7df;
+  --dot-2: #d2b35f;
+  --dot-3: #66bd82;
+  --shadow: 0 16px 48px rgb(0 0 0 / 35%);
+  font-family: Inter, "Segoe UI", "Microsoft YaHei", system-ui, sans-serif;
+  color: var(--text);
+  background: var(--bg);
+  font-synthesis: none;
+}
+
+:root[data-theme='light'] {
+  --bg: #f3f3f5;
+  --card: #fcfcfd;
+  --card-hover: #f1f0ed;
+  --border: #dcdce0;
+  --text: #28272c;
+  --muted: #706e76;
+  --faint: #99959e;
+  --gold: #87661f;
+  --gold-bg: #faf6ee;
+  --gold-border: #d4c8a0;
+  --red: #c74f43;
+  --red-bg: #fff0ed;
+  --green: #388a48;
+  --green-bg: #eef6f0;
+  --blue: #3870a8;
+  --blue-bg: #eef2f8;
+  --orange: #a87030;
+  --orange-bg: #faf0e0;
+  --dot-0: #d05848;
+  --dot-1: #4880b8;
+  --dot-2: #aa842c;
+  --dot-3: #4d9a60;
+  --shadow: 0 16px 48px rgb(30 30 35 / 14%);
+}
+
+* { box-sizing: border-box; }
+html, body, #app { width: 100%; min-width: 680px; height: 100%; margin: 0; }
+body { overflow: hidden; background: var(--bg); color: var(--text); font-size: 14px; }
+button, input, textarea { font: inherit; }
+button { -webkit-tap-highlight-color: transparent; }
+::selection { color: var(--text); background: var(--gold-border); }
+::-webkit-scrollbar { width: 6px; height: 6px; }
+::-webkit-scrollbar-track { background: transparent; }
+::-webkit-scrollbar-thumb { background: var(--border); border-radius: 4px; }
+
+.color-dot {
+  display: inline-block;
+  width: 9px;
+  height: 9px;
+  flex: 0 0 9px;
+  border-radius: 50%;
+  background: var(--dot-2);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--dot-2) 15%, transparent);
+}
+.color-dot.color-0 { background: var(--dot-0); box-shadow: 0 0 0 2px color-mix(in srgb, var(--dot-0) 15%, transparent); }
+.color-dot.color-1 { background: var(--dot-1); box-shadow: 0 0 0 2px color-mix(in srgb, var(--dot-1) 15%, transparent); }
+.color-dot.color-2 { background: var(--dot-2); }
+.color-dot.color-3 { background: var(--dot-3); box-shadow: 0 0 0 2px color-mix(in srgb, var(--dot-3) 15%, transparent); }
+
+.page {
+  width: min(1040px, 100%);
+  margin: 0 auto;
+  padding: 22px 26px 30px;
+}
+.page-heading { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin-bottom: 18px; }
+.page-heading h1 { margin: 0; color: var(--text); font-size: 21px; font-weight: 650; letter-spacing: -.02em; }
+.page-heading p { margin: 5px 0 0; color: var(--muted); font-size: 12px; }
+.page-actions { display: flex; align-items: center; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
+.muted { color: var(--muted); }
+.faint { color: var(--faint); }
+.gold { color: var(--gold); }
+.danger { color: var(--red); }
+.mono { font-family: "Cascadia Code", Consolas, monospace; }
+.flex-spacer { flex: 1; }
+
+.n-card { --n-border-color: var(--border) !important; --n-color: var(--card) !important; }
+.n-modal > .n-card { box-shadow: var(--shadow); }
+
+/* NModal teleports its card outside the component scope, so modal sizing must
+   live in global CSS rather than each component's scoped style block. */
+.n-card.n-modal {
+  max-width: calc(100vw - 48px);
+  max-height: calc(100vh - 48px);
+}
+.n-card.n-modal > .n-card-content {
+  min-height: 0;
+  overflow-y: auto;
+}
+.n-card.n-modal.picker-modal { width: min(590px, calc(100vw - 48px)); }
+.n-card.n-modal.apply-modal { width: min(520px, calc(100vw - 48px)); }
+.n-card.n-modal.auth-modal { width: min(480px, calc(100vw - 48px)); }
+.n-card.n-modal.share-modal { width: min(500px, calc(100vw - 48px)); }
+.n-card.n-modal.help-modal { width: min(620px, calc(100vw - 48px)); }
+.n-card.n-modal.batch-modal { width: min(540px, calc(100vw - 48px)); }
+.n-card.n-modal.folder-modal { width: min(420px, calc(100vw - 48px)); }
+.n-card.n-modal.import-modal { width: min(460px, calc(100vw - 48px)); }
+.n-card.n-modal.export-modal { width: min(620px, calc(100vw - 48px)); }
+.n-card.n-modal.detail-modal { width: min(660px, calc(100vw - 48px)); }
+.n-button { --n-border-radius: 7px !important; }
+.n-input, .n-input-wrapper, .n-base-selection { --n-border-radius: 7px !important; }
+.n-empty { padding: 30px 0; }
+
+.driver-popover {
+  --driver-popover-bg: var(--card);
+  --driver-popover-text-color: var(--text);
+  --driver-popover-title-color: var(--text);
+  --driver-popover-description-color: var(--muted);
+  --driver-popover-progress-bg: var(--gold);
+  --driver-popover-primary-btn-bg: var(--gold-bg);
+  --driver-popover-primary-btn-text-color: var(--gold);
+  --driver-popover-primary-btn-border-color: var(--gold-border);
+  font-family: inherit;
+  border: 1px solid var(--border);
+  box-shadow: var(--shadow);
+}
+.driver-popover button { border-radius: 6px; }
+
+@media (max-width: 800px) {
+  .page { padding: 16px 18px 24px; }
+  .page-heading { align-items: flex-start; }
+}

@@ -44,13 +44,41 @@
 
 ## 从源码运行
 
+先构建 Vue 前端：
+
 ```bash
-pip install grpcio grpcio-tools pywebview
-cd relic_picker_v4/v5
+cd frontend
+npm ci
+npm run build
+cd ..
+```
+
+再安装 Python 依赖并启动：
+
+```bash
+pip install -r requirements.txt
 python main.py
 ```
 
-调试模式（开启浏览器开发者工具）：
+前端开发模式（Vite 热更新）：
+
+```bash
+# 终端 1：提供 Python API 和浏览器后端
+python main.py --http
+
+# 终端 2：打开 http://localhost:5173
+cd frontend
+npm run dev
+```
+
+UI 契约回归测试使用模拟后端，不会修改真实遗物盒或游戏数据：
+
+```bash
+cd frontend
+npm run test:ui
+```
+
+调试模式（开启 pywebview 开发者工具）：
 
 ```bash
 python main.py --debug
@@ -59,21 +87,23 @@ python main.py --debug
 ## 打包
 
 ```bash
-pip install pyinstaller
 build.bat
 ```
+
+构建脚本会先执行 `npm ci` 和 `npm run build`，再调用 PyInstaller。GitHub Actions 同样会构建前端。
 
 输出：`dist/RelicPicker.exe`
 
 ## 技术架构
 
 ```
-main.py          → pywebview 桌面窗口
+main.py          → pywebview 桌面窗口 / 浏览器 HTTP 服务
+frontend/        → Vue 3 + TypeScript + Vite + Pinia + Naive UI
+static/dist/     → 前端构建产物（由 npm run build 生成，不手工编辑）
 api.py           → JS ↔ Python 桥接层
 loader.py        → 从 Smithbox 加载遗物/效果数据
 matcher.py       → 效果匹配算法（回溯 + compatId 去重）
 models.py        → 数据模型
 client.py        → gRPC 客户端
-static/          → 前端 UI (HTML/CSS/JS)
 proto/           → protobuf 生成文件
 ```

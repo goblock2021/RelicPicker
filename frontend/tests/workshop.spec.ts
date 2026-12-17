@@ -1,0 +1,103 @@
+import { expect, test } from '@playwright/test'
+import { MockBackend, openApp } from './mockBackend'
+import { expectCompactModal } from './modalAssertions'
+
+test('工坊列表、搜索、详情和导入正确显示返回数据', async ({ page }) => {
+  const backend = await openApp(page)
+  await page.getByRole('button', { name: '创意工坊' }).click()
+  await expect(page.locator('.submission-title')).toHaveText('<社区测试配置>')
+  await expect(page.locator('.submission-title img')).toHaveCount(0)
+
+  await page.getByRole('textbox', { name: '搜索标题、作者、描述或效果' }).fill('不存在')
+  await expect(page.getByText('没有匹配的工坊条目')).toBeVisible()
+  await page.getByRole('textbox', { name: '搜索标题、作者、描述或效果' }).clear()
+  await page.locator('.submission-card').click()
+  const dialog = page.getByRole('dialog')
+  await expectCompactModal(dialog, 660)
+  await expect(dialog.getByText('工坊测试遗物')).toBeVisible()
+  await dialog.getByRole('button', { name: /加入遗物盒/ }).click()
+  await expect.poll(() => backend.lastCall('import_box')?.args).toEqual(['9002:102', null])
+  await expect.poll(() => backend.callsFor('get_box').length).toBeGreaterThan(1)
+  await expect(page.getByText('已导入 1 个遗物')).toBeVisible()
+  await expect(dialog).toBeHidden()
+})
+
+test('遗物分享在 Token 缺失时完成设备授权并可重试分享', async ({ page }) => {
+  const backend = new MockBackend()
+  const item = backend.seedItem(101)
+  await backend.install(page)
+  await page.goto('/')
+  await page.locator('[data-tour="box-nav"]').click()
+  const row = page.locator(`.box-item-row[data-id="${item.id}"]`)
+  await row.hover()
+  await row.getByRole('button', { name: '分享遗物' }).click()
+  const share = page.locator('.share-modal')
+  await expectCompactModal(share, 500)
+  await share.getByPlaceholder('给配置起个名字…').fill('我的配置')
+  await share.getByPlaceholder('简单描述一下…').fill('测试描述')
+  await share.getByRole('button', { name: '分享', exact: true }).click()
+  await expect.poll(() => backend.lastCall('workshop_share')?.args).toEqual(['我的配置', '测试描述', [item.id]])
+
+  const auth = page.locator('.auth-modal')
+  await expectCompactModal(auth, 480)
+  await expect(auth.getByText('ABCD-1234')).toBeVisible()
+  await expect.poll(() => backend.callsFor('open_url').some(call => call.args[0] === 'https://example.test/device')).toBe(true)
+  await auth.getByRole('button', { name: /ABCD-1234/ }).click()
+  await expect.poll(() => page.evaluate(() => (window as any).__copiedText.text)).toBe('ABCD-1234')
+  await expect(auth.getByText(/授权成功/)).toBeVisible()
+  await auth.getByRole('button', { name: '完成', exact: true }).click()
+
+  await share.getByRole('button', { name: '分享', exact: true }).click()
+  await expect.poll(() => backend.callsFor('workshop_share').length).toBe(2)
+  await expect(share.getByText('提交已创建，审核通过后自动发布。')).toBeVisible()
+  await share.getByRole('button', { name: '查看提交' }).click()
+  await expect.poll(() => backend.lastCall('open_url')?.args).toEqual(['https://example.test/issue/1'])
+})
+
+test('文件夹分享调用 folder 专用方法和索引', async ({ page }) => {
+  const backend = new MockBackend()
+  const item = backend.seedItem(101)
+  backend.folders.push({ name: '分享分组', item_ids: [item.id], added_at: '2026/12/14' })
+  backend.settings.github_token_configured = true
+  await backend.install(page)
+  await page.goto('/')
+  await page.locator('[data-tour="box-nav"]').click()
+  await page.locator('.folder-actions .n-button').nth(2).click()
+  const share = page.locator('.share-modal')
+  await share.getByPlaceholder('给配置起个名字…').fill('分组标题')
+  await share.getByPlaceholder('简单描述一下…').fill('分组描述')
+  await share.getByRole('button', { name: '分享', exact: true }).click()
+  await expect.poll(() => backend.lastCall('workshop_share_folder')?.args).toEqual([0, '分组标题', '分组描述'])
+  await expect(share.getByText('提交已创建，审核通过后自动发布。')).toBeVisible()
+})
+
+test('创意工坊可登出并清除本机授权状态', async ({ page }) => {
+  const backend = new MockBackend()
+  backend.settings.github_token_configured = true
+  await backend.install(page)
+  await page.goto('/')
+  await page.getByRole('button', { name: '创意工坊' }).click()
+  await expect(page.locator('.page-actions .n-tag').filter({ hasText: 'tester' })).toBeVisible()
+  await page.getByRole('button', { name: '登出', exact: true }).click()
+  await page.locator('.n-dialog').getByRole('button', { name: '登出', exact: true }).click()
+  await expect.poll(() => backend.lastCall('save_settings')?.args).toEqual([{ github_token: '' }])
+  await expect(page.locator('.page-actions .n-tag')).toHaveCount(0)
+  await expect(page.getByRole('button', { name: '登出', exact: true })).toHaveCount(0)
+  expect(backend.settings.github_token).toBe('')
+  expect(backend.settings.github_token_configured).toBe(false)
+})
+
+test('自己的工坊条目可提交删除请求并展示审核链接', async ({ page }) => {
+  const backend = new MockBackend()
+  backend.settings.github_token_configured = true
+  await backend.install(page)
+  await page.goto('/')
+  await page.getByRole('button', { name: '创意工坊' }).click()
+  await expect(page.getByRole('button', { name: '删除', exact: true })).toBeVisible()
+  await page.getByRole('button', { name: '删除', exact: true }).click()
+  await page.getByRole('button', { name: '提交删除请求' }).click()
+  await expect.poll(() => backend.lastCall('workshop_delete')?.args).toEqual(['sub-1'])
+  await expect(page.getByText('请求已提交，等待审核后生效。')).toBeVisible()
+  await page.getByRole('button', { name: /查看提交/ }).click()
+  await expect.poll(() => backend.lastCall('open_url')?.args).toEqual(['https://example.test/issue/1'])
+})
