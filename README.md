@@ -6,6 +6,10 @@
 </p>
 
 <p align="center">
+  <a href="https://github.com/goblock2021/RelicPicker/releases"><img alt="下载数" src="https://img.shields.io/github/downloads/goblock2021/RelicPicker/total?logo=github&style=flat-square&color=1E9BFA"></a>
+</p>
+
+<p align="center">
   <a href="https://github.com/goblock2021/RelicPicker/releases/latest"><strong>下载 Windows 版</strong></a>
   &nbsp;·&nbsp;
   <a href="docs/images/relic-picker.png">界面原图</a>
