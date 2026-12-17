@@ -1,109 +1,109 @@
-<div align="center">
-  <h1 align="center">
-    Relic Picker
-  </h1>
-  黑夜君临遗物定向选择工具。通过 Smithbox gRPC 接口修改游戏参数，实现指定词条的遗物抽取。
-</div>
+<p>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/cover-dark.webp">
+    <img src="docs/images/cover.webp" width="100%" alt="Relic Picker · 黑夜君临遗物配置工具">
+  </picture>
+</p>
 
-<br/>
+<p align="center">
+  <a href="https://github.com/goblock2021/RelicPicker/releases/latest"><strong>下载 Windows 版</strong></a>
+  &nbsp;·&nbsp;
+  <a href="docs/images/relic-picker.png">界面原图</a>
+  &nbsp;·&nbsp;
+  <a href="https://github.com/goblock2021/RelicPicker/blob/v0.3.0/README.md">v0.3.0 指南</a>
+</p>
 
-<div align="center">
-  <a href="https://github.com/goblock2021/RelicPicker/releases"><img alt="下载数" src="https://img.shields.io/github/downloads/goblock2021/RelicPicker/total?logo=github&style=flat-square&color=1E9BFA"></a>
-  <a href="https://github.com/goblock2021/RelicPicker/releases"><img alt="Release" src="https://img.shields.io/github/v/release/goblock2021/RelicPicker?style=flat-square&color=1E9BFA"></a>
-</div>
+## 快速上手
 
+Windows x64 · 离线模组 · 游戏版本 `1.3.3.0`
 
+1. **搭配词条**　选好商店和颜色，添加最多 3 个效果，再选中匹配的遗物。
+2. **应用配置**　进入离线模组环境，点「应用」，核对预览后点「确认应用」。
+3. **到店购买**　看到成功提示后，去所选商店购买对应颜色的遗物。
 
-## 使用方法
+<details>
+<summary>深夜遗物与批量购买</summary>
 
-1. 打开 [Smithbox](https://github.com/vawser/Smithbox/releases/latest)（需要 2.2.4 或更新版本）
-2. 创建项目，启用 Param Editor
-3. 启动游戏
-4. 运行 Relic Picker v5
-5. 选择商店来源和颜色
-6. 添加想要的效果（最多 3 个）
-7. 点击「应用」——自动修改 ItemTable 和 AttachEffectTable 权重参数
-8. 去游戏里找对应颜色的遗物，抽取即可获得指定词条
+**深夜遗物**　每个强效都要搭配一个诅咒，弱效无需诅咒。
 
-### 深夜遗物
+**遗物盒**　点「加入遗物盒」保存组合。可以用文件夹整理、搜索条目、双击载入，也可以多选后导出为 v4 兼容格式。
 
-切换到深夜商店后，效果分为两组：
+**批量购买**　勾选多件遗物，点「批量应用」后第一件立即生效。每买完一件，再点「去游戏购买 → 下一个」。
 
-- **强效（需诅咒）**：效果更强，但必须附带一个诅咒
-- **弱效（无诅咒）**：效果较弱，无需诅咒
+</details>
 
-### 遗物盒
+<details>
+<summary>离线配置与版本适配</summary>
 
-配置好的组合可以存入遗物盒，支持：
+当前源码内置 `1.03.5` 版参数，适配 `nightreign.exe` 文件版本 `1.3.3.0`。游戏关闭时也能搭配词条、随机抽取、预览和管理遗物盒。
 
-- 双击加载到主界面
-- 分组管理（按商店自动分类）
-- 搜索过滤
-- 多选批量操作
-- 导出为 v4 兼容格式
+应用时，工具会校验两张参数表中涉及的行，并回读修改结果。修改只对当前游戏进程生效，重启游戏后会重新加载参数。
 
-## 从源码运行
+</details>
 
-先构建 Vue 前端：
+<details>
+<summary>开发与构建</summary>
 
-```bash
+### 从源码运行
+
+在仓库根目录打开 PowerShell，构建前端、安装 Python 依赖并启动桌面窗口。
+
+```powershell
 cd frontend
 npm ci
 npm run build
 cd ..
-```
-
-再安装 Python 依赖并启动：
-
-```bash
-pip install -r requirements.txt
+python -m pip install -r requirements.txt
 python main.py
 ```
 
-前端开发模式（Vite 热更新）：
+### 热更新与调试
 
-```bash
-# 终端 1：提供 Python API 和浏览器后端
+在仓库根目录打开两个终端，用第一个启动 Python API。
+
+```powershell
 python main.py --http
+```
 
-# 终端 2：打开 http://localhost:5173
+在第二个终端启动 Vite，随后在浏览器打开 `http://localhost:5173`。
+
+```powershell
 cd frontend
 npm run dev
 ```
 
-UI 契约回归测试使用模拟后端，不会修改真实遗物盒或游戏数据：
+在仓库根目录启动桌面调试模式，启用 pywebview 开发者工具。
 
-```bash
+```powershell
+python main.py --debug
+```
+
+### UI 回归测试
+
+在仓库根目录运行测试，使用模拟后端和示例数据。
+
+```powershell
 cd frontend
 npm run test:ui
 ```
 
-调试模式（开启 pywebview 开发者工具）：
+### 打包
 
-```bash
-python main.py --debug
+在仓库根目录运行打包脚本。
+
+```powershell
+.\build.bat
 ```
 
-## 打包
+脚本先执行 `npm ci` 和 `npm run build`，再通过 PyInstaller 生成 `dist/RelicPicker.exe`。GitHub Actions 也会在打包前构建前端。
 
-```bash
-build.bat
-```
+### 项目结构与内置数据
 
-构建脚本会先执行 `npm ci` 和 `npm run build`，再调用 PyInstaller。GitHub Actions 同样会构建前端。
+- [main.py](main.py) 启动 pywebview 桌面窗口或浏览器 HTTP 服务。[api.py](api.py) 连接前端与 Python。
+- [frontend/](frontend/) 包含 Vue 3、TypeScript、Vite、Pinia 和 Naive UI 前端。运行 `npm run build` 会生成 `static/dist/`。
+- [local_data.py](local_data.py) 按原始行序查询四张参数表。[loader.py](loader.py) 据此构建遗物、词条池和商店树。
+- [models.py](models.py) 定义数据模型。[matcher.py](matcher.py) 通过回溯和 `compatId` 去重来匹配效果。
+- [game_apply.py](game_apply.py) 处理单件和批量应用，并回读修改结果。
+- [data/](data/) 保存版本化参数快照，安装、运行和打包均使用仓库内的数据。维护者可用 [tools/export_params.py](tools/export_params.py) 更新快照。
 
-输出：`dist/RelicPicker.exe`
-
-## 技术架构
-
-```
-main.py          → pywebview 桌面窗口 / 浏览器 HTTP 服务
-frontend/        → Vue 3 + TypeScript + Vite + Pinia + Naive UI
-static/dist/     → 前端构建产物（由 npm run build 生成，不手工编辑）
-api.py           → JS ↔ Python 桥接层
-loader.py        → 从 Smithbox 加载遗物/效果数据
-matcher.py       → 效果匹配算法（回溯 + compatId 去重）
-models.py        → 数据模型
-client.py        → gRPC 客户端
-proto/           → protobuf 生成文件
-```
+</details>

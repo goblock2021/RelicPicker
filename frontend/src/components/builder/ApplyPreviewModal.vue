@@ -59,6 +59,7 @@ watch(() => props.show, show => { if (show) void loadPreview() })
         </n-alert>
       </template>
       <template v-else-if="preview">
+        <p class="preview-section">确认应用前，请确保游戏正在运行。</p>
         <div class="preview-section">
           <span class="preview-label">遗物</span>
           <div class="preview-relic">

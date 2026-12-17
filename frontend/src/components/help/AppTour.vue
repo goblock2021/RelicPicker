@@ -52,7 +52,7 @@ function start(): void {
         element: '[data-tour="actions"]',
         popover: {
           title: '随机、保存或应用',
-          description: '随机生成一个遗物，将当前配置加入遗物盒，或确认预览后应用到游戏。',
+          description: '可离线随机生成遗物或保存配置。应用前请启动游戏，并核对预览。',
         },
       },
       {

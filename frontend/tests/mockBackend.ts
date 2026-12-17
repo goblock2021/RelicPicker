@@ -145,9 +145,9 @@ export class MockBackend {
       case 'check_update': return this.options.update ? { has_update: true, version: '9.9.9', url: 'https://example.test/update' } : { has_update: false }
       case 'open_url': return { ok: true }
       case 'reconnect':
-        if (this.options.connected === false) return { success: false, message: '无法连接到 Smithbox' }
+        if (this.options.connected === false) return { success: false, message: '未找到本地数据文件' }
         this.state.connected = true
-        return { success: true, message: '已连接模拟数据', relics: 12, effects: 5, curses: 2 }
+        return { success: true, message: '已加载模拟数据', relics: 12, effects: 5, curses: 2 }
       case 'get_state': return this.snapshot()
       case 'set_shop': this.state.shop = args[0]; this.state.selected_relic_id = null; return this.snapshot()
       case 'set_color': this.state.color = args[0]; this.state.selected_relic_id = null; this.syncMatches(); return this.snapshot()
@@ -268,7 +268,7 @@ export async function openApp(page: Page, options: MockOptions = {}): Promise<Mo
   await backend.install(page)
   await page.goto('/')
   await expect(page.getByRole('heading', { name: '遗物配置', exact: true })).toBeVisible()
-  if (options.connected === false) await expect(page.getByText('无法使用 Smithbox 数据')).toBeVisible()
-  else await expect(page.getByText('Smithbox 已连接')).toBeVisible()
+  if (options.connected === false) await expect(page.getByText('本地数据加载失败')).toBeVisible()
+  else await expect(page.getByText('本地数据已就绪')).toBeVisible()
   return backend
 }

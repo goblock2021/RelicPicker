@@ -19,20 +19,9 @@ popd
 :: Build
 pyinstaller --noconfirm --onefile --windowed ^
   --name "RelicPicker" ^
-  --add-data "static;static" ^
-  --add-data "proto;proto" ^
+  --add-data "static/dist;static/dist" ^
+  --add-data "data;data" ^
   --add-data "names.json;." ^
-  --hidden-import grpc ^
-  --hidden-import pywebview ^
-  --hidden-import internal_pb2 ^
-  --hidden-import internal_pb2_grpc ^
-  --hidden-import soapstone_pb2 ^
-  --hidden-import soapstone_pb2_grpc ^
-  --hidden-import common_pb2 ^
-  --hidden-import common_pb2_grpc ^
-  --collect-all grpc ^
-  --collect-all google ^
-  --collect-all pywebview ^
   main.py
 
 if %ERRORLEVEL% NEQ 0 (

@@ -4,8 +4,7 @@ import {
   NAlert, NButton, NCard, NEmpty, NIcon, NRadioButton, NRadioGroup, NScrollbar,
   NSpin, NTag, NTooltip,
 } from 'naive-ui'
-import { Check, Dices, Download, PackagePlus, Plus, Star, WandSparkles, X } from '@lucide/vue'
-import { api } from '@/api'
+import { Check, Dices, PackagePlus, Plus, Star, WandSparkles, X } from '@lucide/vue'
 import { COLORS, errorMessage, SHOPS } from '@/constants'
 import { useSessionStore } from '@/stores/session'
 import { useBoxStore } from '@/stores/box'
@@ -23,6 +22,11 @@ const applyOpen = ref(false)
 const rolling = ref(false)
 const saving = ref(false)
 
+const status = computed(() => {
+  if (session.connected) return { type: session.state.status, text: session.state.status_message }
+  if (session.connectionError) return { type: 'error', text: '本地数据未就绪' }
+  return { type: 'incomplete', text: '正在加载本地数据…' }
+})
 const selectedMatch = computed(() => session.state.matches.find(item => item.relic_id === session.state.selected_relic_id))
 const matchInfo = computed(() => {
   if (!session.state.selected_relic_id) return ''
@@ -67,10 +71,6 @@ async function addToBox(): Promise<void> {
     saving.value = false
   }
 }
-
-function openSmithbox(): void {
-  void api.openUrl('https://github.com/vawser/Smithbox/releases/latest')
-}
 </script>
 
 <template>
@@ -85,13 +85,10 @@ function openSmithbox(): void {
       </div>
     </div>
 
-    <n-alert v-if="session.connectionError" type="error" class="connection-alert" title="无法使用 Smithbox 数据">
+    <n-alert v-if="session.connectionError" type="error" class="connection-alert" title="本地数据加载失败">
       {{ session.connectionError }}
       <div class="connection-actions">
-        <n-button size="small" :loading="session.connecting" @click="perform(() => session.reconnect())">重试连接</n-button>
-        <n-button v-if="session.needsSmithboxDownload" size="small" secondary @click="openSmithbox">
-          <template #icon><n-icon :component="Download" /></template>下载 Smithbox
-        </n-button>
+        <n-button size="small" :loading="session.connecting" @click="perform(() => session.reconnect())">重新加载</n-button>
       </div>
     </n-alert>
 
@@ -174,12 +171,12 @@ function openSmithbox(): void {
 
       <div class="action-bar" data-tour="actions">
         <div class="status-block">
-          <span class="status-dot" :class="session.connected ? session.state.status : 'error'" />
+          <span class="status-dot" :class="status.type" />
           <div>
-            <div class="status-text" :class="session.connected ? session.state.status : 'error'">
-              {{ session.connected ? session.state.status_message : '请先连接 Smithbox 并加载项目' }}
+            <div class="status-text" :class="status.type">
+              {{ status.text }}
             </div>
-            <div class="status-hint">{{ session.ready ? '配置有效，可以保存或应用' : '选择效果后会自动检查配置' }}</div>
+            <div v-if="session.connected" class="status-hint">{{ session.ready ? '可直接保存，应用前请启动游戏' : '选择效果后会自动检查配置' }}</div>
           </div>
         </div>
         <div class="action-buttons">

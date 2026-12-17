@@ -71,7 +71,7 @@ async function onDragAdd(event: DragAddEvent, targetFolder: number | null): Prom
 
 async function loadItem(item: BoxItem): Promise<void> {
   if (!session.connected) {
-    notify.warning('请先连接 Smithbox，再加载遗物配置')
+    notify.warning('本地数据未就绪，暂时无法加载遗物配置')
     return
   }
   try {
@@ -193,7 +193,7 @@ async function saveExport(): Promise<void> {
 
 function openBatch(ids?: number[]): void {
   if (!session.connected) {
-    notify.warning('请先连接 Smithbox，再批量应用')
+    notify.warning('本地数据未就绪，暂时无法批量应用')
     return
   }
   const target = ids || (box.selectedIds.length ? [...box.selectedIds] : box.items.map(item => item.id))
@@ -253,7 +253,10 @@ onUnmounted(() => window.removeEventListener('keydown', onKeydown))
         <n-button @click="openFolderModal('create')"><template #icon><n-icon :component="FolderPlus" /></template>新建文件夹</n-button>
         <n-button @click="importOpen = true"><template #icon><n-icon :component="Import" /></template>导入</n-button>
         <n-button @click="openExport"><template #icon><n-icon :component="Upload" /></template>导出</n-button>
-        <n-button type="primary" @click="openBatch()"><template #icon><n-icon :component="Play" /></template>批量应用</n-button>
+        <n-tooltip>
+          <template #trigger><n-button type="primary" @click="openBatch()"><template #icon><n-icon :component="Play" /></template>批量应用</n-button></template>
+          请先启动游戏。点击后立即应用第一件遗物。
+        </n-tooltip>
       </div>
     </div>
 
@@ -279,7 +282,7 @@ onUnmounted(() => window.removeEventListener('keydown', onKeydown))
             <span class="flex-spacer" />
             <div class="folder-actions" @click.stop>
               <n-tooltip><template #trigger><n-button quaternary circle size="small" @click="openFolderModal('rename', index)"><template #icon><n-icon :component="Pencil" /></template></n-button></template>重命名</n-tooltip>
-              <n-tooltip><template #trigger><n-button quaternary circle size="small" :disabled="!folder.item_ids.length" @click="openBatch([...folder.item_ids])"><template #icon><n-icon :component="Play" /></template></n-button></template>批量应用此文件夹</n-tooltip>
+              <n-tooltip><template #trigger><n-button quaternary circle size="small" :disabled="!folder.item_ids.length" @click="openBatch([...folder.item_ids])"><template #icon><n-icon :component="Play" /></template></n-button></template>批量应用此文件夹，需先启动游戏</n-tooltip>
               <n-tooltip><template #trigger><n-button quaternary circle size="small" @click="openShare({ type: 'folder', index }, folder.name)"><template #icon><n-icon :component="Share2" /></template></n-button></template>分享到工坊</n-tooltip>
               <n-tooltip><template #trigger><n-button quaternary circle size="small" @click="deleteFolder(index)"><template #icon><n-icon :component="Trash2" /></template></n-button></template>删除文件夹</n-tooltip>
             </div>

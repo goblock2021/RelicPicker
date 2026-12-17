@@ -1,16 +1,10 @@
-"""
-Data loader — fetches param data from Smithbox, transforms to models.
-Caches results locally as JSON for fast restarts.
-"""
+"""Build relics, effect pools and shop trees from the bundled game parameters."""
 
 import json
 import os
-from collections import defaultdict
 
-from client import SmithboxClient
+from local_data import LocalData
 from models import Effect, EffectVariant, CurseEffect, Relic
-
-CACHE_FILE = "loader_cache.json"
 
 # Shop configuration
 SHOPS = {
@@ -45,7 +39,7 @@ COLORS = {0: "火燃", 1: "水滴", 2: "光耀", 3: "幽静"}
 
 
 class Loader:
-    """Loads all data from Smithbox once, transforms to model objects."""
+    """Resolve the relationships between relics, shops and effect pools."""
 
     def __init__(self, ae_names_path: str = None):
         self._effects: list[Effect] = []                 # all effects (may have dup aeIds across pools)
@@ -55,6 +49,8 @@ class Loader:
         self._relic_names: dict[str, str] = {}          # relicId -> name
         self._shop_relics: dict[str, set[int]] = {}      # shop_key -> set of relic IDs
 
+        self._shop_trees: dict[str, list[dict]] = {}
+
         if ae_names_path is None:
             ae_names_path = os.path.join(
                 os.path.dirname(__file__), "names.json")
@@ -62,46 +58,12 @@ class Loader:
 
     # ── Public API ───────────────────────────────────────────────────
 
-    def _cache_path(self) -> str:
-        import sys
-        if getattr(sys, 'frozen', False):
-            base = os.path.join(os.environ.get('APPDATA', os.path.expanduser('~')), 'RelicPicker')
-        else:
-            base = os.path.dirname(os.path.abspath(__file__))
-        os.makedirs(base, exist_ok=True)
-        return os.path.join(base, CACHE_FILE)
+    def load_all(self, data: LocalData):
+        self._load_relics(data)
+        self._filter_relics_by_shops(data)
+        self._load_effects(data)
 
-    def load_all(self, client: SmithboxClient):
-        """Load everything from Smithbox (or cache)."""
-        cache_path = self._cache_path()
-
-        # Try cache first
-        if os.path.exists(cache_path):
-            try:
-                cached = json.load(open(cache_path, encoding="utf-8"))
-                if cached.get("relics") and cached.get("effects"):
-                    self._from_cache(cached)
-                    return
-            except (json.JSONDecodeError, KeyError):
-                pass
-            os.remove(cache_path)
-
-        self._load_relics(client)
-        self._filter_relics_by_shops(client)
-        self._load_effects(client)
-        self._save_cache(cache_path)
-
-    def load_all_force(self, client: SmithboxClient):
-        """Force reload from Smithbox, ignore cache."""
-        cache_path = self._cache_path()
-        if os.path.exists(cache_path):
-            os.remove(cache_path)
-        self._load_relics(client)
-        self._filter_relics_by_shops(client)
-        self._load_effects(client)
-        self._save_cache(cache_path)
-
-    def _filter_relics_by_shops(self, client: SmithboxClient):
+    def _filter_relics_by_shops(self, data: LocalData):
         """Keep only relics that appear in at least one shop ItemTable chain."""
         all_shop_ids = set()
         self._shop_relics.clear()
@@ -116,7 +78,8 @@ class Loader:
             return ids
 
         for shop_key in SHOPS:
-            chain = self._unfold_chain(SHOPS[shop_key]["root"], client, set())
+            chain = self._unfold_chain(SHOPS[shop_key]["root"], data, set())
+            self._shop_trees[shop_key] = chain
             ids = collect(chain)
             self._shop_relics[shop_key] = ids
             all_shop_ids.update(ids)
@@ -169,17 +132,16 @@ class Loader:
         """Look up relic name from relic_names dict directly (no shop filter)."""
         return self._relic_names.get(str(relic_id), "")
 
-    def get_shop_tree(self, shop_key: str, client: SmithboxClient) -> list[dict]:
-        """Get the ItemTable chain for a shop (not cached — live only)."""
-        cfg = SHOPS[shop_key]
-        return self._unfold_chain(cfg["root"], client, set())
+    def get_shop_tree(self, shop_key: str) -> list[dict]:
+        return self._shop_trees[shop_key]
 
     # ── Loading internals ───────────────────────────────────────────
 
     def _load_ae_names(self, path: str):
         raw = {}
         if os.path.exists(path):
-            raw = json.load(open(path, encoding="utf-8"))
+            with open(path, encoding="utf-8") as stream:
+                raw = json.load(stream)
         if isinstance(raw, dict):
             self._ae_names = raw.get("attachEffects", {})
             self._relic_names = raw.get("Relics", {})
@@ -189,11 +151,11 @@ class Loader:
     def _eff_name(self, text_id: int, fallback: str = "") -> str:
         return self._ae_names.get(str(text_id), fallback or f"效果{text_id}")
 
-    def _load_relics(self, client: SmithboxClient):
+    def _load_relics(self, data: LocalData):
         """Load all relics from EquipParamAntique."""
-        rows = client.list_param_rows("EquipParamAntique")
+        rows = data.list_param_rows("EquipParamAntique")
         for r in rows:
-            row = client.get_param_row("EquipParamAntique", r["index"], vanilla=True)
+            row = data.get_param_row("EquipParamAntique", r["index"], vanilla=True)
             f = row["fields"]
             rid = row["row_id"]
 
@@ -222,7 +184,7 @@ class Loader:
                 sort_id=int(f.get("sortId", 0)),
             )
 
-    def _load_effects(self, client: SmithboxClient):
+    def _load_effects(self, data: LocalData):
         """Load all effects from AttachEffectTableParam pools."""
         needed_pools = set()
         for relic in self._relics.values():
@@ -230,9 +192,9 @@ class Loader:
             needed_pools.update(relic.curse_pool_ids)
 
         for pool_id in needed_pools:
-            self._load_pool(pool_id, client, is_curse=is_curse_pool(pool_id))
+            self._load_pool(pool_id, data, is_curse=is_curse_pool(pool_id))
 
-    def _resolve_aet_chain(self, ae_id: int, client: SmithboxClient,
+    def _resolve_aet_chain(self, ae_id: int, data: LocalData,
                            visited: set | None = None) -> tuple | None:
         """Follow nested AET references to the leaf AttachEffectParam.
 
@@ -247,7 +209,7 @@ class Loader:
         visited.add(ae_id)
 
         # Try AttachEffectParam — if found, this is the leaf
-        aep_rows = client.get_param_rows("AttachEffectParam", ae_id, vanilla=True)
+        aep_rows = data.get_param_rows("AttachEffectParam", ae_id, vanilla=True)
         if aep_rows and aep_rows[0]["fields"]:
             aep_f = aep_rows[0]["fields"]
             compat_id = str(aep_f.get("compatibilityId", ae_id))
@@ -255,7 +217,7 @@ class Loader:
             return ([ae_id], compat_id, text_id)
 
         # Not an AEP — try as a nested AET
-        aet_rows = client.get_param_rows("AttachEffectTableParam", ae_id, vanilla=True)
+        aet_rows = data.get_param_rows("AttachEffectTableParam", ae_id, vanilla=True)
         if aet_rows:
             for r in aet_rows:
                 f = r["fields"]
@@ -267,7 +229,7 @@ class Loader:
                     wt = int(f.get("chanceWeight", 0))
                 if wt <= 0:
                     continue
-                result = self._resolve_aet_chain(next_id, client, visited)
+                result = self._resolve_aet_chain(next_id, data, visited)
                 if result is not None:
                     chain_ids, compat_id, text_id = result
                     return ([ae_id] + chain_ids, compat_id, text_id)
@@ -301,9 +263,9 @@ class Loader:
         else:
             self._effects.append(effect)
 
-    def _load_pool(self, pool_id: int, client: SmithboxClient, is_curse: bool = False):
+    def _load_pool(self, pool_id: int, data: LocalData, is_curse: bool = False):
         """Load one AETable pool, recursively expanding nested AET references."""
-        rows = client.get_param_rows("AttachEffectTableParam", pool_id, vanilla=True)
+        rows = data.get_param_rows("AttachEffectTableParam", pool_id, vanilla=True)
         for r in rows:
             f = r["fields"]
             ae_id = int(f.get("attachEffectId", -1))
@@ -327,7 +289,7 @@ class Loader:
                 variant = EffectVariant.NORMAL
 
             # Resolve the AET chain to get proper name/compat from the leaf
-            chain_result = self._resolve_aet_chain(ae_id, client)
+            chain_result = self._resolve_aet_chain(ae_id, data)
             if chain_result is not None:
                 chain_ids, compat_id, text_id = chain_result
                 name = self._eff_name(text_id)
@@ -348,50 +310,10 @@ class Loader:
                     variant, dlc_only, r["row_index"], is_curse, wt,
                 )
 
-    def _load_curse_pool(self, pool_id: int, client: SmithboxClient):
-        """Load curse effects from a curse AETable pool, expanding nested AETs."""
-        rows = client.get_param_rows("AttachEffectTableParam", pool_id, vanilla=True)
-        for r in rows:
-            f = r["fields"]
-            ae_id = int(f.get("attachEffectId", -1))
-            if ae_id <= 0:
-                continue
-            wt = int(f.get("chanceWeight", 0))
-            if wt <= 0:
-                continue
-
-            # Resolve the AET chain to get proper name/compat from the leaf
-            chain_result = self._resolve_aet_chain(ae_id, client)
-            if chain_result is not None:
-                chain_ids, compat_id, text_id = chain_result
-                name = self._eff_name(text_id, f"诅咒{ae_id}")
-
-                for chain_ae_id in chain_ids:
-                    if not any(c.id == chain_ae_id for c in self._curses):
-                        self._curses.append(CurseEffect(
-                            id=chain_ae_id,
-                            name=name,
-                            compat_id=compat_id,
-                            pool_id=pool_id,
-                            row_index=r["row_index"],
-                            weight=wt,
-                        ))
-            else:
-                name = self._eff_name(ae_id, f"诅咒{ae_id}")
-                if not any(c.id == ae_id for c in self._curses):
-                    self._curses.append(CurseEffect(
-                        id=ae_id,
-                        name=name,
-                        compat_id=str(ae_id),
-                        pool_id=pool_id,
-                        row_index=r["row_index"],
-                        weight=wt,
-                    ))
-
-    def _unfold_chain(self, table_id: int, client: SmithboxClient,
+    def _unfold_chain(self, table_id: int, data: LocalData,
                        seen: set) -> list[dict]:
         """Recursively unfold an ItemTableParam chain into leaf nodes."""
-        rows = client.get_param_rows("ItemTableParam", table_id, vanilla=True)
+        rows = data.get_param_rows("ItemTableParam", table_id, vanilla=True)
         if not rows:
             return []
         result = []
@@ -414,97 +336,17 @@ class Loader:
                     "table_id": table_id,
                     "item_id": item_id,
                     "row_index": r["row_index"],
+                    "weight": wt,
                 })
             else:
-                children = self._unfold_chain(item_id, client, seen)
+                children = self._unfold_chain(item_id, data, seen)
                 if children:
                     result.append({
                         "type": "branch",
                         "item_id": item_id,
                         "table_id": table_id,
                         "row_index": r["row_index"],
+                        "weight": wt,
                         "children": children,
                     })
         return result
-
-    # ── Cache ────────────────────────────────────────────────────────
-
-    def _save_cache(self, path: str):
-        data = {
-            "effects": [
-                {
-                    "id": e.id,
-                    "name": e.name,
-                    "compat_id": e.compat_id,
-                    "variant": e.variant.value,
-                    "pool_id": e.pool_id,
-                    "row_index": e.row_index,
-                    "dlc_only": e.dlc_only,
-                    "weight": e.weight,
-                }
-                for e in self._effects
-            ],
-            "curses": [
-                {"id": c.id, "name": c.name, "compat_id": c.compat_id,
-                 "pool_id": c.pool_id, "row_index": c.row_index,
-                 "weight": c.weight}
-                for c in self._curses
-            ],
-            "relics": [
-                {
-                    "id": r.id,
-                    "name": r.name,
-                    "color": r.color,
-                    "pool_ids": r.pool_ids,
-                    "curse_pool_ids": r.curse_pool_ids,
-                    "deep": r.deep,
-                    "sort_id": r.sort_id,
-                }
-                for r in self._relics.values()
-            ],
-            "shop_relics": {
-                sk: list(ids) for sk, ids in self._shop_relics.items()
-            },
-        }
-        with open(path, "w", encoding="utf-8") as f:
-            json.dump(data, f, ensure_ascii=False)
-
-    def _from_cache(self, cached: dict):
-        self._effects.clear()
-        self._curses.clear()
-        self._relics.clear()
-
-        for e in cached.get("effects", []):
-            self._effects.append(Effect(
-                id=e["id"],
-                name=e["name"],
-                compat_id=str(e["compat_id"]),
-                variant=EffectVariant(e.get("variant", "normal")),
-                pool_id=e.get("pool_id", 0),
-                row_index=e.get("row_index", 0),
-                dlc_only=e.get("dlc_only", False),
-                weight=e.get("weight", 0),
-            ))
-        for c in cached.get("curses", []):
-            self._curses.append(CurseEffect(
-                id=c["id"],
-                name=c["name"],
-                compat_id=str(c["compat_id"]),
-                pool_id=c.get("pool_id", 0),
-                row_index=c.get("row_index", 0),
-                weight=c.get("weight", 0),
-            ))
-        for r in cached.get("relics", []):
-            self._relics[r["id"]] = Relic(
-                id=r["id"],
-                name=r["name"],
-                color=r["color"],
-                pool_ids=r["pool_ids"],
-                curse_pool_ids=r.get("curse_pool_ids", []),
-                deep=r.get("deep", False),
-                sort_id=r.get("sort_id", 0),
-            )
-        # Restore per-shop relic mapping
-        self._shop_relics.clear()
-        for sk, ids in cached.get("shop_relics", {}).items():
-            self._shop_relics[sk] = set(ids)

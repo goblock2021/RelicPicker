@@ -30,7 +30,8 @@ def _pkg_path(filename: str) -> str:
         return os.path.join(sys._MEIPASS, filename)
     return os.path.join(os.path.dirname(os.path.abspath(__file__)), filename)
 
-from client import SmithboxClient
+from local_data import LocalData
+from game_apply import apply_relic
 from loader import Loader, SHOPS, SHOP_POOLS
 from matcher import Matcher
 from models import EffectVariant, BoxItem, BoxFolder
@@ -51,7 +52,7 @@ class RelicPickerAPI:
     """API class exposed to JavaScript as `pywebview.api`."""
 
     def __init__(self):
-        self._client: SmithboxClient | None = None
+        self._data: LocalData | None = None
         self._loader: Loader | None = None
         self._matcher: Matcher | None = None
 
@@ -185,76 +186,37 @@ class RelicPickerAPI:
             self._save_box()
             self._box_cache = None
 
-    # ── Connection ───────────────────────────────────────────────────
-
     def connect(self) -> dict:
-        """Connect to Smithbox and load data. Called once on app start."""
+        """Load the bundled Nightreign parameters for selection and preview."""
         try:
-            self._client = SmithboxClient()
-            self._loader = Loader(_pkg_path("names.json"))
-            self._loader.load_all(self._client)
+            data = LocalData()
+            loader = Loader(_pkg_path("names.json"))
+            loader.load_all(data)
+            if not loader.relics or not loader.effects or any(not loader.relics_for_shop(shop) for shop in SHOPS):
+                raise ValueError("本地参数缺少遗物、词条或商店数据")
+            matcher = Matcher(loader.relics, loader.effects, loader.curses)
+            self._data, self._loader, self._matcher = data, loader, matcher
             self._build_indexes()
-            self._matcher = Matcher(
-                self._loader.relics,
-                self._loader.effects,
-                self._loader.curses,
-            )
+            self._box_cache = None
             self._sanitize_box()
-            msg = f"已连接 — {len(self._loader.relics)} 遗物, {len(self._loader.effects)} 效果, {len(self._loader.curses)} 诅咒"
-            log.info(msg)
             return {
                 "success": True,
-                "message": msg,
-                "relics": len(self._loader.relics),
-                "effects": len(self._loader.effects),
-                "curses": len(self._loader.curses),
+                "message": "遗物数据已就绪",
+                "relics": len(loader.relics),
+                "effects": len(loader.effects),
+                "curses": len(loader.curses),
             }
-        except ConnectionError as e:
-            log.error("连接失败: %s", e)
-            return {"success": False, "message": str(e)}
-        except Exception as e:
-            log.error("加载数据失败: %s", e)
-            return {"success": False, "message": f"加载数据失败: {e}"}
+        except Exception as exc:
+            self._data = self._loader = self._matcher = None
+            self._build_indexes()
+            self._box_cache = None
+            log.exception("本地遗物数据加载失败")
+            return {"success": False, "message": f"本地遗物数据加载失败：{exc}"}
 
     def reconnect(self) -> dict:
-        """Force reload from Smithbox (e.g. after project change)."""
-        if self._client:
-            try:
-                self._client.close()
-            except Exception:
-                pass
-            self._client = None
-
-        self._loader = Loader(_pkg_path("names.json"))
         self.effects = []
-
-        try:
-            self._client = SmithboxClient()
-            self._loader.load_all_force(self._client)
-            self._build_indexes()
-            self._matcher = Matcher(
-                self._loader.relics,
-                self._loader.effects,
-                self._loader.curses,
-            )
-            self._sanitize_box()
-            return {
-                "success": True,
-                "message": f"已连接 — {len(self._loader.relics)} 遗物, {len(self._loader.effects)} 效果, {len(self._loader.curses)} 诅咒",
-                "relics": len(self._loader.relics),
-                "effects": len(self._loader.effects),
-                "curses": len(self._loader.curses),
-            }
-        except ConnectionError as e:
-            self._client = None
-            self._matcher = None
-            return {"success": False, "message": str(e)}
-        except Exception as e:
-            self._client = None
-            self._matcher = None
-            return {"success": False, "message": f"加载数据失败: {e}"}
-        self.effects = []
-        return result
+        self.selected_relic_id = None
+        return self.connect()
 
     # ── State snapshot ───────────────────────────────────────────────
 
@@ -303,7 +265,7 @@ class RelicPickerAPI:
             "box_error": self._box_error,
             "status": status,
             "status_message": status_msg,
-            "connected": self._client is not None,
+            "connected": self._data is not None,
             "loaded_relics": len(self._loader.relics) if self._loader else 0,
             "loaded_effects": len(self._loader.effects) if self._loader else 0,
             "loaded_curses": len(self._loader.curses) if self._loader else 0,
@@ -411,10 +373,10 @@ class RelicPickerAPI:
         """Pick a random effect from an AET pool, recursively expanding
         nested AETs. Returns (ae_id, compat_id, name, weight) or None."""
         import random
-        if not self._client:
+        if not self._data:
             return None
 
-        rows = self._client.get_param_rows("AttachEffectTableParam", pool_id, vanilla=True)
+        rows = self._data.get_param_rows("AttachEffectTableParam", pool_id, vanilla=True)
         if not rows:
             return None
 
@@ -433,7 +395,7 @@ class RelicPickerAPI:
             # Check if this is a leaf AEP or nested AET
             compat_id = str(ae_id)
             name = ""
-            aep_rows = self._client.get_param_rows("AttachEffectParam", ae_id, vanilla=True)
+            aep_rows = self._data.get_param_rows("AttachEffectParam", ae_id, vanilla=True)
             if aep_rows and aep_rows[0]["fields"]:
                 compat_id = str(aep_rows[0]["fields"].get("compatibilityId", ae_id))
                 if compat_id in used_compats:
@@ -458,7 +420,7 @@ class RelicPickerAPI:
 
         return (chosen["ae_id"], chosen["compat_id"], chosen["name"], chosen["weight"])
 
-    def _pick_weighted_relic(self, nodes: list, client) -> int:
+    def _pick_weighted_relic(self, nodes: list) -> int:
         """Randomly pick a relic from the shop tree, weighted by chanceWeight."""
         import random
         if not nodes:
@@ -479,22 +441,18 @@ class RelicPickerAPI:
         if chosen["type"] == "relic":
             return chosen["antique_id"]
         elif chosen["type"] == "branch":
-            return self._pick_weighted_relic(chosen.get("children", []), client)
+            return self._pick_weighted_relic(chosen.get("children", []))
         return 0
 
     def roll(self) -> dict:
         """Randomly roll a relic + effects based on in-game weights."""
-        if not self._client or not self._loader:
-            return {"success": False, "message": "未连接到 Smithbox"}
+        if not self._data or not self._loader:
+            return {"success": False, "message": "请先加载本地遗物数据"}
 
-        import random
-
-        # 1) Add weights to shop tree nodes (no color filter — color is random too)
-        tree = self._loader.get_shop_tree(self.shop, self._client)
-        self._add_tree_weights(tree, self._client)
+        tree = self._loader.get_shop_tree(self.shop)
 
         # 2) Pick a relic randomly
-        relic_id = self._pick_weighted_relic(tree, self._client)
+        relic_id = self._pick_weighted_relic(tree)
         if not relic_id:
             return {"success": False, "message": "没有匹配的遗物可抽取"}
 
@@ -540,22 +498,6 @@ class RelicPickerAPI:
 
         return self.get_state()
 
-    def _add_tree_weights(self, nodes: list, client):
-        """Add weight info to shop tree nodes from ItemTableParam."""
-        for n in nodes:
-            tid = n.get("table_id", 0)
-            ridx = n.get("row_index", 0)
-            if tid and ridx >= 0:
-                rows = client.get_param_rows("ItemTableParam", tid, vanilla=True)
-                for r in rows:
-                    if r["row_index"] == ridx:
-                        dlc_wt = int(r["fields"].get("chanceWeight_dlc", -1))
-                        base_wt = int(r["fields"].get("chanceWeight", 0))
-                        n["weight"] = dlc_wt if dlc_wt != -1 else base_wt
-                        break
-            if n["type"] == "branch":
-                self._add_tree_weights(n.get("children", []), client)
-
     # ── Apply ────────────────────────────────────────────────────────
 
     def preview(self) -> dict:
@@ -572,8 +514,10 @@ class RelicPickerAPI:
             return {"success": False, "message": "遗物与词条不匹配，该配置为非法遗物"}
 
         # Find ItemTable path
-        tree = self._loader.get_shop_tree(self.shop, self._client)
+        tree = self._loader.get_shop_tree(self.shop)
         path = self._find_path(tree, relic.id)
+        if not path:
+            return {"success": False, "message": "在当前商店中找不到该遗物"}
 
         pool_mods = []
         for a in match.assignments:
@@ -595,8 +539,8 @@ class RelicPickerAPI:
 
     def apply(self) -> dict:
         """Apply the current selection to game data."""
-        if not self._client:
-            return {"success": False, "message": "未连接到 Smithbox"}
+        if not self._data:
+            return {"success": False, "message": "请先加载本地遗物数据"}
 
         match = self._get_selected_match()
         if not match:
@@ -620,93 +564,18 @@ class RelicPickerAPI:
         return []
 
     def _do_apply(self, match):
-        """Execute param modifications (mirrors v4 _apply_one)."""
-        relic = match.relic
-        log.info("Apply: relic=%s (%d)", relic.name, relic.id)
-
-        # 1) ItemTableParam chain
-        tree = self._loader.get_shop_tree(self.shop, self._client)
-        path = self._find_path(tree, relic.id)
+        path = self._find_path(self._loader.get_shop_tree(self.shop), match.relic.id)
         if not path:
-            raise Exception("找不到 ItemTable 路径")
+            raise ValueError("在当前商店中找不到该遗物")
+        if self._check_effects_vs_relic(match.relic, self.effects):
+            raise ValueError("遗物与所选词条或诅咒不匹配")
 
-        for n in path:
-            tid = n["table_id"]
-            iid = n["item_id"]
-            script = (
-                f"param ItemTableParam: id {tid}: chanceWeight: = 0;"
-                f"param ItemTableParam: id {tid}: chanceWeight_dlc: = -1;"
-                f"param ItemTableParam: id {tid}: itemId: = {iid};"
-                f"param ItemTableParam: id {tid}: chanceWeight: = 1;"
-            )
-            result = self._client.execute_mass_edit(script)
-            if not result["success"]:
-                raise Exception(f"ItemTable[{tid}] FAILED: {result['result']}")
-            log.info("  ItemTable[%d] -> itemId=%d OK", tid, iid)
-
-        # 2) AETable pools
-        pool_targets: dict[int, list[tuple[int, str]]] = {}  # pool_id -> [(row_index, effect_name)]
-        for a in match.assignments:
-            pool_targets.setdefault(a.pool_id, []).append(
-                (a.effect.row_index, a.effect.name)
-            )
-
-        for pid, targets in pool_targets.items():
-            # Zero all entries in this pool
-            script = (
-                f"param AttachEffectTableParam: id {pid}: chanceWeight: = 0;"
-                f"param AttachEffectTableParam: id {pid}: chanceWeight_dlc: = -1;"
-            )
-            result = self._client.execute_mass_edit(script)
-            if not result["success"]:
-                raise Exception(f"Pool[{pid}] zero FAILED: {result['result']}")
-
-            for ridx, ename in targets:
-                cr = self._client.set_param_cell(
-                    "AttachEffectTableParam", ridx, "chanceWeight", 1
-                )
-                if not cr["success"]:
-                    raise Exception(
-                        f"Pool[{pid}] row[{ridx}] ({ename}) FAILED: {cr['message']}"
-                    )
-                log.info("  Pool[%d] row[%d] %s = 1 OK", pid, ridx, ename)
-
-        # 2b) Curse pools — group curses by pool_id, zero each pool, set targets
-        curse_targets: dict[int, list[tuple[int, str]]] = {}
-        for a in match.assignments:
-            if a.curse:
-                curse_targets.setdefault(a.curse.pool_id, []).append(
-                    (a.curse.row_index, a.curse.name)
-                )
-
-        for pid, targets in curse_targets.items():
-            script = (
-                f"param AttachEffectTableParam: id {pid}: chanceWeight: = 0;"
-                f"param AttachEffectTableParam: id {pid}: chanceWeight_dlc: = -1;"
-            )
-            result = self._client.execute_mass_edit(script)
-            if not result["success"]:
-                raise Exception(f"CursePool[{pid}] zero FAILED: {result['result']}")
-
-            for ridx, cname in targets:
-                cr = self._client.set_param_cell(
-                    "AttachEffectTableParam", ridx, "chanceWeight", 1
-                )
-                if not cr["success"]:
-                    raise Exception(
-                        f"CursePool[{pid}] row[{ridx}] ({cname}) FAILED: {cr['message']}"
-                    )
-                log.info("  CursePool[%d] row[%d] %s = 1 OK", pid, ridx, cname)
-
-        # 3) Reload — check failed AND whether anything was actually reloaded
-        r1 = self._client.reload_param("ItemTableParam")
-        r2 = self._client.reload_param("AttachEffectTableParam")
-        failed = r1.get("failed", []) + r2.get("failed", [])
-        reloaded = r1.get("reloaded", []) + r2.get("reloaded", [])
-        if failed or not reloaded:
-            detail = ", ".join(failed) if failed else "reloaded 列表为空"
-            raise Exception(f"Reload 失败: {detail}。请确认游戏已启动。")
-        log.info("  Reload OK")
+        pool_targets: dict[int, list[int]] = {}
+        for slot in match.assignments:
+            pool_targets.setdefault(slot.pool_id, []).append(slot.effect.row_index)
+            if slot.curse:
+                pool_targets.setdefault(slot.curse.pool_id, []).append(slot.curse.row_index)
+        apply_relic(self._data, path, pool_targets)
 
     # ── Relic Box ────────────────────────────────────────────────────
 
@@ -816,7 +685,7 @@ class RelicPickerAPI:
 
     def _preload_box_relics(self):
         """Batch-load all non-cached relic data needed by box items."""
-        if not self._client or not self._loader:
+        if not self._data or not self._loader:
             return
         missing = set()
         for b in self.box:
@@ -975,7 +844,7 @@ class RelicPickerAPI:
                 r = self._loader.get_relic(imported_relic_id)
                 if r is not None:
                     detected_color = r.color
-                elif self._client:
+                elif self._data:
                     r = self._load_relic_on_demand(imported_relic_id)
                     if r is not None:
                         detected_color = r.color
@@ -1407,8 +1276,8 @@ class RelicPickerAPI:
 
     def batch_apply(self, item_ids: list[int] = None) -> dict:
         """Apply box items by item ID. If None, apply all."""
-        if not self._client:
-            return {"success": False, "message": "未连接到 Smithbox"}
+        if not self._data:
+            return {"success": False, "message": "请先加载本地遗物数据"}
 
         flat_items: list[tuple] = []
         if item_ids:
@@ -1567,7 +1436,7 @@ class RelicPickerAPI:
         if not matches:
             return "error", "没有遗物能同时容纳这些效果"
 
-        # Check legality (only if relic data is already cached — no gRPC here)
+        # Check legality (only if relic data is already cached)
         match = self._get_selected_match()
         if match and match.relic and match.relic.id in self._loader._relics:
             if self._check_effects_vs_relic(match.relic, self.effects):
@@ -1651,7 +1520,7 @@ class RelicPickerAPI:
 
     def _load_relic_on_demand(self, relic_id: int, rebuild_index: bool = True):
         """Load a single relic + its pool effects on demand (for non-shop relics)."""
-        if not self._client or not self._loader:
+        if not self._data or not self._loader:
             return None
 
         # Check if already loaded
@@ -1660,7 +1529,7 @@ class RelicPickerAPI:
             return r
 
         try:
-            rows = self._client.get_param_rows("EquipParamAntique", relic_id, vanilla=True)
+            rows = self._data.get_param_rows("EquipParamAntique", relic_id, vanilla=True)
         except Exception:
             return None
         if not rows:
@@ -1700,13 +1569,13 @@ class RelicPickerAPI:
         for pid in pools:
             if pid not in self._loaded_pools:
                 try:
-                    self._loader._load_pool(pid, self._client, is_curse=False)
+                    self._loader._load_pool(pid, self._data, is_curse=False)
                 except Exception:
                     pass
         for pid in curse_pools:
             if pid not in self._loaded_pools:
                 try:
-                    self._loader._load_pool(pid, self._client, is_curse=True)
+                    self._loader._load_pool(pid, self._data, is_curse=True)
                 except Exception:
                     pass
 
@@ -1740,12 +1609,11 @@ class RelicPickerAPI:
         if b.relic_id != 0:
             relic = self._loader.get_relic(b.relic_id)
             if relic is None:
-                # Relic not in shop lists — try loading on demand via client
+                # Look up relics outside the shop pools in the full snapshot.
                 relic = self._load_relic_on_demand(b.relic_id)
             if relic is not None:
                 return self._check_effects_vs_relic(relic, effects)
-            # Can't load relic data (client unavailable or query failed)
-            log.warning("无法验证遗物 %d 的合法性：client 不可用或查询失败", b.relic_id)
+            log.warning("无法验证遗物 %d 的合法性：本地数据中未找到该遗物", b.relic_id)
             return False
 
         # No relic specified:
@@ -1757,7 +1625,7 @@ class RelicPickerAPI:
         return True
 
     def _resolve_effect_name(self, eff_id: int) -> str:
-        """Resolve an effect's display name (index → name cache → gRPC)."""
+        """Resolve an effect's display name (index → name cache → local parameters)."""
         # 1) Name cache
         cached = self._name_cache.get(eff_id)
         if cached is not None:
@@ -1771,10 +1639,10 @@ class RelicPickerAPI:
                 self._name_cache[eff_id] = name
                 return name
 
-        # 3) Not in loaded data — resolve textId via AEP (gRPC, once per eff_id)
-        if self._client:
+        # 3) Resolve the text ID from AttachEffectParam for non-shop effects.
+        if self._data:
             try:
-                aep = self._client.get_param_rows(
+                aep = self._data.get_param_rows(
                     "AttachEffectParam", eff_id, vanilla=True)
                 if aep and aep[0]["fields"]:
                     text_id = int(aep[0]["fields"].get("attachTextId", eff_id))

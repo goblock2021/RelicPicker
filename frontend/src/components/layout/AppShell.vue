@@ -81,14 +81,14 @@ onMounted(() => void bootstrap())
       <div class="header-actions">
         <n-tooltip v-if="!session.connected">
           <template #trigger>
-            <n-button size="small" quaternary type="error" :loading="session.connecting" @click="reconnect">
+            <n-button size="small" quaternary :type="session.connecting ? 'default' : 'error'" :loading="session.connecting" @click="reconnect">
               <template #icon><n-icon :component="RefreshCw" /></template>
-              未连接
+              {{ session.connecting ? '加载中' : '数据未就绪' }}
             </n-button>
           </template>
-          重新连接 Smithbox
+          重新加载本地数据
         </n-tooltip>
-        <span v-else class="connection-pill"><i />Smithbox 已连接</span>
+        <span v-else class="connection-pill"><i />本地数据已就绪</span>
         <n-tooltip>
           <template #trigger>
             <n-button quaternary circle aria-label="切换主题" @click="perform(() => settings.toggleTheme())">

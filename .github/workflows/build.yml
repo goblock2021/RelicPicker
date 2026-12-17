@@ -54,20 +54,9 @@ jobs:
         run: |
           pyinstaller --noconfirm --onefile --windowed `
             --name "RelicPicker-${{ steps.name.outputs.suffix }}" `
-            --add-data "static;static" `
-            --add-data "proto;proto" `
+            --add-data "static/dist;static/dist" `
+            --add-data "data;data" `
             --add-data "names.json;." `
-            --hidden-import grpc `
-            --hidden-import pywebview `
-            --hidden-import internal_pb2 `
-            --hidden-import internal_pb2_grpc `
-            --hidden-import soapstone_pb2 `
-            --hidden-import soapstone_pb2_grpc `
-            --hidden-import common_pb2 `
-            --hidden-import common_pb2_grpc `
-            --collect-all grpc `
-            --collect-all google `
-            --collect-all pywebview `
             main.py
 
       - name: Upload artifact (daily)
@@ -77,8 +66,14 @@ jobs:
           name: RelicPicker-${{ steps.name.outputs.suffix }}
           path: dist/RelicPicker-${{ steps.name.outputs.suffix }}.exe
 
+      - name: Read release notes from the version commit
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: git log -1 --format=%b --output=release-notes.md
+
       - name: Create Release
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
+          body_path: release-notes.md
+          fail_on_unmatched_files: true
           files: dist/RelicPicker-${{ steps.name.outputs.suffix }}.exe

@@ -8,7 +8,7 @@ async function openBox(page: Page, itemIds: number[] = []): Promise<MockBackend>
   for (const id of itemIds) backend.seedItem(id, 9000 + id)
   await backend.install(page)
   await page.goto('/')
-  await expect(page.getByText('Smithbox 已连接')).toBeVisible()
+  await expect(page.getByText('本地数据已就绪')).toBeVisible()
   await page.locator('[data-tour="box-nav"]').click()
   await expect(page.getByRole('heading', { name: /遗物盒/ })).toBeVisible()
   return backend

@@ -18,7 +18,6 @@ export const useSessionStore = defineStore('session', () => {
   const connecting = ref(false)
   const busy = ref(false)
   const connectionError = ref('')
-  const needsSmithboxDownload = ref(false)
   const availableEffects = ref<AvailableEffect[]>([])
   const availableCurses = ref<CurseEffect[]>([])
   const effectsLoadedFor = ref('')
@@ -43,29 +42,19 @@ export const useSessionStore = defineStore('session', () => {
     if (connecting.value) return false
     connecting.value = true
     connectionError.value = ''
-    needsSmithboxDownload.value = false
     try {
       const result = await api.reconnect()
       if (!result.success) throw new Error(result.message)
       if (!result.relics && !result.effects && !result.curses) {
-        throw new Error('未加载到任何数据。请先在 Smithbox 中创建项目并启用 Param Editor。')
+        throw new Error('本地数据为空，请检查安装包是否完整。')
       }
       await refresh()
       effectsLoadedFor.value = ''
       cursesLoaded.value = false
       return true
     } catch (error) {
-      const raw = error instanceof Error ? error.message : String(error)
       state.value.connected = false
-      if (/UNIMPLEMENTED/i.test(raw)) {
-        connectionError.value = 'Smithbox 版本太旧，请下载 2.2.4 或更新版本。'
-        needsSmithboxDownload.value = true
-      } else if (raw.includes('无法连接到 Smithbox')) {
-        connectionError.value = '无法连接到 Smithbox，请确认 Smithbox 已启动并加载了项目。'
-        needsSmithboxDownload.value = true
-      } else {
-        connectionError.value = raw
-      }
+      connectionError.value = error instanceof Error ? error.message : String(error)
       return false
     } finally {
       connecting.value = false
@@ -161,7 +150,7 @@ export const useSessionStore = defineStore('session', () => {
   }
 
   return {
-    state, connecting, busy, connectionError, needsSmithboxDownload,
+    state, connecting, busy, connectionError,
     availableEffects, availableCurses, connected, ready, isDeep,
     applyState, refresh, reconnect, setShop, setColor, selectRelic,
     addEffect, removeEffect, setCurse, toggleFavorite, loadEffects, loadCurses,

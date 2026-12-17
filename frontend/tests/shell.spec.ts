@@ -22,19 +22,19 @@ test('扣除窗口标题栏和边框后的默认客户区仍无外层滚动条',
   await expect(page.locator('.action-bar')).toBeInViewport()
 })
 
-test('断线提示展开时默认窗口仍不溢出，重试和下载请求正确', async ({ page }) => {
+test('本地数据加载失败时可重试，默认窗口仍不溢出', async ({ page }) => {
   const backend = await openApp(page, { connected: false })
-  await expect(page.getByRole('button', { name: '重试连接' })).toBeVisible()
-  await page.getByRole('button', { name: '重试连接' }).click()
+  await expect(page.getByRole('button', { name: '重新加载' })).toBeVisible()
+  await page.getByRole('button', { name: '重新加载' }).click()
   await expect.poll(() => backend.callsFor('reconnect').length).toBe(2)
-  await page.getByRole('button', { name: '下载 Smithbox' }).click()
-  await expect.poll(() => backend.lastCall('open_url')?.args).toEqual(['https://github.com/vawser/Smithbox/releases/latest'])
+  await expect(page.getByText('未找到本地数据文件')).toBeVisible()
+  expect(backend.callsFor('open_url')).toHaveLength(0)
   const scroll = await page.locator('.app-scroll > .n-scrollbar-container').evaluate(element => [element.clientHeight, element.scrollHeight])
   expect(scroll[0]).toBe(scroll[1])
   await expect(page.locator('.action-bar')).toBeInViewport()
 })
 
-test('断线时遗物盒数量正确，加载和批量应用不会误发请求', async ({ page }) => {
+test('本地数据加载失败时遗物盒数量正确，加载和批量应用不会误发请求', async ({ page }) => {
   const backend = new MockBackend({ connected: false })
   backend.seedItem(101)
   await backend.install(page)
@@ -42,10 +42,10 @@ test('断线时遗物盒数量正确，加载和批量应用不会误发请求',
   await expect(page.locator('.nav-count')).toHaveText('1')
   await page.locator('[data-tour="box-nav"]').click()
   await page.locator('.box-item-row').dblclick()
-  await expect(page.getByText('请先连接 Smithbox，再加载遗物配置')).toBeVisible()
+  await expect(page.getByText('本地数据未就绪，暂时无法加载遗物配置')).toBeVisible()
   expect(backend.callsFor('set_shop')).toHaveLength(0)
   await page.getByRole('button', { name: '批量应用', exact: true }).click()
-  await expect(page.getByText('请先连接 Smithbox，再批量应用')).toBeVisible()
+  await expect(page.getByText('本地数据未就绪，暂时无法批量应用')).toBeVisible()
   expect(backend.callsFor('batch_apply')).toHaveLength(0)
 })
 
@@ -71,15 +71,14 @@ test('主题按钮切换文档主题并持久化设置', async ({ page }) => {
   await expect.poll(() => backend.lastCall('save_settings')?.args).toEqual([{ theme: 'dark' }])
 })
 
-test('帮助图片可预览，完整新手引导可逐步完成并保存状态', async ({ page }) => {
+test('帮助页说明离线配置和游戏应用流程，完整新手引导可逐步完成并保存状态', async ({ page }) => {
   const backend = await openApp(page)
   await page.getByRole('button', { name: '使用帮助' }).click()
   const help = page.locator('.help-modal')
   await expectCompactModal(help, 620)
-  await help.locator('.help-step .n-image img').first().click()
-  await expect(page.locator('.n-image-preview-container')).toBeVisible()
-  await page.keyboard.press('Escape')
-  await expect(page.locator('.n-image-preview-container')).toHaveCount(0)
+  await expect(help.getByText('离线配置遗物')).toBeVisible()
+  await expect(help.getByText('启动游戏并应用')).toBeVisible()
+  await expect(help.getByText('批量应用时逐件购买')).toBeVisible()
 
   await help.getByRole('button', { name: '开始界面引导' }).click()
   const titles = [
